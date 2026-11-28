@@ -163,6 +163,7 @@ cp -r "$REPO_DIR/ajustes/qml" "$HOME/.local/share/vitrum-ajustes/"
 for s in vitrum-modo vitrum-plasma-set vitrum-disposicion vitrum-esquemas vitrum-klassy \
          vitrum-bandeja vitrum-brillo vitrum-raton vitrum-pantalla-cambio \
          vitrum-cc-estado vitrum-cc-detalle vitrum-bt vitrum-vista-rapida vitrum-desenfoque-construir vitrum-zen vitrum-steam vitrum-waywallen \
+         vitrum-telefono vitrum-telefono-qr.py \
          crunchyroll crunchyroll-gamepad-bridge.py; do
     [ -f "$REPO_DIR/scripts/$s" ] || continue
     cp "$REPO_DIR/scripts/$s" "$HOME/.local/bin/$s"
@@ -209,6 +210,7 @@ chmod +x "$HOME/.local/share/kio/servicemenus/vitrum-"*.desktop
 cp "$REPO_DIR/integracion/org.vitrum.vistarapida.desktop" \
    "$REPO_DIR/integracion/org.vitrum.spotlight-atajo.desktop" \
    "$REPO_DIR/integracion/org.vitrum.launchpad.desktop" \
+   "$REPO_DIR/integracion/org.vitrum.telefono.desktop" \
    "$REPO_DIR/integracion/vitrum-icon-patcher.desktop" \
    "$REPO_DIR/integracion/vitrum-window-patcher.desktop" \
    "$REPO_DIR/integracion/crunchyroll.desktop" \

@@ -109,6 +109,8 @@ cp ~/.cache/vitrum-src/scripts/vitrum-modo \
    ~/.cache/vitrum-src/scripts/vitrum-pantalla-cambio \
    ~/.cache/vitrum-src/scripts/vitrum-steam \
    ~/.cache/vitrum-src/scripts/vitrum-zen \
+   ~/.cache/vitrum-src/scripts/vitrum-telefono \
+   ~/.cache/vitrum-src/scripts/vitrum-telefono-qr.py \
    ~/.cache/vitrum-src/scripts/crunchyroll \
    ~/.cache/vitrum-src/scripts/crunchyroll-gamepad-bridge.py ~/.local/bin/
 chmod +x ~/.local/bin/vitrum-* ~/.local/bin/crunchyroll*
@@ -182,6 +184,7 @@ chmod +x ~/.local/share/kio/servicemenus/vitrum-*.desktop
 cp ~/.cache/vitrum-src/integracion/org.vitrum.vistarapida.desktop \
    ~/.cache/vitrum-src/integracion/org.vitrum.spotlight-atajo.desktop \
    ~/.cache/vitrum-src/integracion/org.vitrum.launchpad.desktop \
+   ~/.cache/vitrum-src/integracion/org.vitrum.telefono.desktop \
    ~/.cache/vitrum-src/integracion/vitrum-icon-patcher.desktop \
    ~/.cache/vitrum-src/integracion/vitrum-window-patcher.desktop \
    ~/.cache/vitrum-src/integracion/crunchyroll.desktop ~/.local/share/applications/

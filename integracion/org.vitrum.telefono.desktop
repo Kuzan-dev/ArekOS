@@ -1,0 +1,26 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Duplicación del teléfono
+GenericName=Control de teléfono Android
+Comment=Controla y duplica tu teléfono Android en ArekOS por USB o Wi‑Fi
+Exec=vitrum-telefono
+Icon=vitrum-telefono
+Terminal=false
+StartupNotify=true
+StartupWMClass=scrcpy
+Categories=Utility;Network;
+Keywords=telefono;android;scrcpy;adb;duplicar;mirroring;iphone;celular;wifi;
+Actions=Wifi;Settings;Close;
+
+[Desktop Action Wifi]
+Name=Conectar por Wi‑Fi
+Exec=vitrum-telefono wifi
+
+[Desktop Action Settings]
+Name=Ajustes de Teléfono…
+Exec=vitrum-ajustes telefono
+
+[Desktop Action Close]
+Name=Cerrar duplicación
+Exec=vitrum-telefono cerrar

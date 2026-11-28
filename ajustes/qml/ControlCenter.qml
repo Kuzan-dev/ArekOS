@@ -39,18 +39,35 @@ Window {
     property var dispositivos: []
     property var salidas: []
     property string pidiendoClave: ""
+    property bool qrVisible: false
+    property string qrSource: ""
+    property string qrState: ""
     readonly property bool dnd: st.dnd !== undefined && st.dnd !== "" && new Date(st.dnd) > new Date()
+
+    function cfgTel(k, d) { return Sys.readConf("vitrumrc", ["Telefono"], k, d) }
+    function setCfgTel(k, v) { Sys.writeConf("vitrumrc", ["Telefono"], k, v) }
+    function startQr() {
+        qrVisible = true
+        qrState = "Esperando escaneo…"
+        Sys.runAsync("cc-qr-gen", "python3", [bin + "vitrum-telefono-qr.py", "generar"])
+    }
+    function stopQr() {
+        if (!qrVisible) return
+        qrVisible = false
+        qrState = ""
+        Sys.runAsync("cc-qr-stop", "pkill", ["-f", "vitrum-telefono-qr.py esperar"])
+    }
 
     function toggle() { visible ? close2() : open2() }
     function open2() {
-        view = ""; pidiendoClave = ""
+        view = ""; pidiendoClave = ""; stopQr()
         Theme.refresh()
         refresh()
         showFullScreen()
         Qt.callLater(updateRegions)
     }
-    function close2() { hide(); view = "" }
-    function open(v) { view = v; pidiendoClave = ""; redes = []; dispositivos = []; refresh() }
+    function close2() { stopQr(); hide(); view = "" }
+    function open(v) { view = v; pidiendoClave = ""; stopQr(); redes = []; dispositivos = []; refresh() }
 
     function refresh() {
         Sys.runAsync("cc-estado", bin + "vitrum-cc-estado")
@@ -77,6 +94,17 @@ Window {
             else if (tag === "cc-bt") cc.dispositivos = out.split("\n").filter(l => l.indexOf("|") > 0).map(l => l.split("|"))
             else if (tag === "cc-sonido") { try { cc.salidas = JSON.parse(out) } catch (e) { cc.salidas = [] } }
             else if (tag === "cc-act") cc.refresh()
+            else if (tag === "cc-qr-gen" && code === 0) {
+                const kv = {}
+                for (const line of out.split("\n")) { const i = line.indexOf("="); if (i > 0) kv[line.slice(0, i)] = line.slice(i + 1) }
+                if (kv.svg) {
+                    cc.qrSource = "file://" + kv.svg + "?t=" + Date.now()
+                    Sys.runAsync("cc-qr-wait", "python3", [cc.bin + "vitrum-telefono-qr.py", "esperar", kv.service, kv.password, "90"])
+                }
+            } else if (tag === "cc-qr-wait") {
+                if (code === 0) { cc.qrVisible = false; cc.qrState = ""; cc.refresh() }
+                else if (cc.qrVisible) cc.qrState = "Código expirado"
+            }
         }
     }
 
@@ -143,12 +171,18 @@ Window {
                         }
                         Toggle {
                             width: parent.width
-                            icon: "kdeconnect-tray-symbolic"
-                            fallbackIcon: "smartphone-symbolic"
-                            title: "AirDrop"
-                            subtitle: "KDE Connect"
-                            onToggle: Sys.detached("kdeconnect-app")
-                            onOpen: Sys.detached("kdeconnect-app")
+                            icon: "smartphone-symbolic"
+                            fallbackIcon: "kdeconnect-tray-symbolic"
+                            title: "Teléfono"
+                            subtitle: cc.st.phone_connected === "1"
+                                      ? ((cc.st.phone_model || "Conectado") + (cc.st.phone_battery ? " · " + cc.st.phone_battery + "%" : ""))
+                                      : (cc.st.phone_mdns === "1" ? "Disponible" : "Sin conexión")
+                            on: cc.st.phone_running === "1" || cc.st.phone_connected === "1"
+                            onToggle: {
+                                if (cc.st.phone_running === "1") cc.act(cc.bin + "vitrum-telefono cerrar")
+                                else { Sys.detached(cc.bin + "vitrum-telefono"); cc.close2() }
+                            }
+                            onOpen: cc.open("telefono")
                         }
                     }
                 }
@@ -278,7 +312,7 @@ Window {
             Item {
                 width: parent.width; height: 34
                 T { x: 14; anchors.verticalCenter: parent.verticalCenter; font.weight: Font.Bold
-                    text: ({ wifi: "Wi‑Fi", bt: "Bluetooth", sonido: "Sonido", concentracion: "Concentración" })[cc.view] || "" }
+                    text: ({ wifi: "Wi‑Fi", bt: "Bluetooth", sonido: "Sonido", concentracion: "Concentración", telefono: "Teléfono" })[cc.view] || "" }
                 Switch2 {
                     visible: cc.view === "wifi" || cc.view === "bt"
                     anchors.right: parent.right; anchors.rightMargin: 14; anchors.verticalCenter: parent.verticalCenter
@@ -388,11 +422,105 @@ Window {
                 title: "Hasta esta noche"
                 onClicked: { const d = new Date(); d.setHours(23, 59, 0, 0); cc.act("kwriteconfig6 --notify --file plasmanotifyrc --group DoNotDisturb --key Until " + new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 19)) }
             }
+            // Duplicar pantalla: teléfono (USB/Wi-Fi/QR) + monitor
+            Header {
+                visible: cc.view === "telefono"
+                text: cc.st.phone_connected === "1"
+                      ? ((cc.st.phone_model || "Teléfono") + " · " + (cc.st.phone_mode === "wifi" ? "Wi‑Fi" : "USB") + (cc.st.phone_battery ? " · " + cc.st.phone_battery + "%" : ""))
+                      : (cc.st.phone_mdns === "1" ? "Disponible en Wi‑Fi" : "Teléfono")
+            }
+            ListRow {
+                visible: cc.view === "telefono"
+                on: cc.st.phone_running === "1"
+                icon: "smartphone-symbolic"
+                title: cc.st.phone_running === "1" ? "Cerrar duplicación" : "Duplicar teléfono"
+                trailing: cc.st.phone_mode === "usb" ? "USB" : (cc.st.phone_mode === "wifi" ? "Wi‑Fi" : "")
+                onClicked: {
+                    if (cc.st.phone_running === "1") cc.act(cc.bin + "vitrum-telefono cerrar")
+                    else { Sys.detached(cc.bin + "vitrum-telefono"); cc.close2() }
+                }
+            }
+            ListRow {
+                visible: cc.view === "telefono" && cc.st.phone_mode === "usb"
+                icon: "network-wireless-symbolic"
+                title: "Cambiar a Wi‑Fi"
+                onClicked: { Sys.detached(cc.bin + "vitrum-telefono", ["wifi"]); cc.close2() }
+            }
+            ListRow {
+                visible: cc.view === "telefono"
+                on: cc.qrVisible
+                icon: "view-barcode-qr-symbolic"
+                title: cc.qrVisible ? "Ocultar QR" : "Vincular con QR"
+                onClicked: cc.qrVisible ? cc.stopQr() : cc.startQr()
+            }
+            Item {
+                visible: cc.view === "telefono" && cc.qrVisible
+                width: detail.width
+                height: visible ? 184 : 0
+                Column {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    y: 6; spacing: 6
+                    Rectangle {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        width: 148; height: 148; radius: 12; color: "#FFFFFF"
+                        Image {
+                            anchors.fill: parent; anchors.margins: 8
+                            source: cc.qrSource
+                            fillMode: Image.PreserveAspectFit
+                            cache: false
+                        }
+                    }
+                    T {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        text: cc.qrState
+                        color: cc.fg2; font.pixelSize: 11
+                    }
+                }
+            }
+            Item {
+                visible: cc.view === "telefono"
+                width: detail.width; height: visible ? 30 : 0
+                T { x: 14; anchors.verticalCenter: parent.verticalCenter; text: "Apagar pantalla del teléfono"; font.pixelSize: 12 }
+                Switch2 {
+                    anchors.right: parent.right; anchors.rightMargin: 14; anchors.verticalCenter: parent.verticalCenter
+                    on: cc.cfgTel("ApagarPantalla", "true") === "true"
+                    onToggled: { cc.setCfgTel("ApagarPantalla", on ? "false" : "true"); on = !on }
+                }
+            }
+            Item {
+                visible: cc.view === "telefono"
+                width: detail.width; height: visible ? 30 : 0
+                T { x: 14; anchors.verticalCenter: parent.verticalCenter; text: "Audio en este equipo"; font.pixelSize: 12 }
+                Switch2 {
+                    anchors.right: parent.right; anchors.rightMargin: 14; anchors.verticalCenter: parent.verticalCenter
+                    on: cc.cfgTel("Audio", "true") === "true"
+                    onToggled: { cc.setCfgTel("Audio", on ? "false" : "true"); on = !on }
+                }
+            }
+            ListRow {
+                visible: cc.view === "telefono" && cc.st.phone_connected === "1"
+                icon: "network-disconnect-symbolic"
+                title: "Desconectar"
+                onClicked: cc.act(cc.bin + "vitrum-telefono desconectar")
+            }
+            ListRow {
+                visible: cc.view === "telefono" && (cc.st.phone_connected === "1" || cc.st.phone_paired === "true")
+                icon: "edit-delete-symbolic"
+                title: "Desemparejar"
+                onClicked: cc.act(cc.bin + "vitrum-telefono desemparejar")
+            }
+            Sep { visible: cc.view === "telefono" }
+            ListRow {
+                visible: cc.view === "telefono"
+                icon: "kdeconnect-tray-symbolic"
+                title: "KDE Connect"
+                onClicked: { Sys.detached("kdeconnect-app"); cc.close2() }
+            }
             Sep {}
             ListRow {
                 plain: true
-                title: ({ wifi: "Ajustes de Wi‑Fi…", bt: "Ajustes de Bluetooth…", sonido: "Ajustes de Sonido…", concentracion: "Ajustes de Concentración…" })[cc.view] || ""
-                onClicked: cc.ajustes(({ wifi: "wifi", bt: "bluetooth", sonido: "sonido", concentracion: "concentracion" })[cc.view])
+                title: ({ wifi: "Ajustes de Wi‑Fi…", bt: "Ajustes de Bluetooth…", sonido: "Ajustes de Sonido…", concentracion: "Ajustes de Concentración…", telefono: "Ajustes de Teléfono…" })[cc.view] || ""
+                onClicked: cc.ajustes(({ wifi: "wifi", bt: "bluetooth", sonido: "sonido", concentracion: "concentracion", telefono: "telefono" })[cc.view])
             }
         }
     }

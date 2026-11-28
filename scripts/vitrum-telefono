@@ -1,0 +1,360 @@
+#!/bin/bash
+# ==============================================================================
+# ArekOS (Vitrum KDE) — Control y duplicación de teléfono Android (scrcpy + ADB)
+#
+# Uso:
+#   vitrum-telefono                         # Abre duplicación (USB o Wi-Fi mDNS auto)
+#   vitrum-telefono wifi                    # Activa TCP/IP por USB o conecta por mDNS/Wi-Fi
+#   vitrum-telefono emparejar IP:PUERTO COD # Empareja Depuración inalámbrica manualmente
+#   vitrum-telefono app <paquete>           # Abre una app en pantalla virtual (--new-display)
+#   vitrum-telefono estado                  # Imprime estado clave=valor para el Centro de Control
+#   vitrum-telefono instalar                # Descarga scrcpy en ~/.local/share/vitrum/scrcpy
+#   vitrum-telefono desconectar             # Cierra scrcpy y desconecta sesión Wi-Fi temporalmente
+#   vitrum-telefono desemparejar            # Olvida el teléfono y desactiva reconexión automática
+#   vitrum-telefono cerrar                  # Cierra la ventana activa de scrcpy
+# ==============================================================================
+set -uo pipefail
+
+SCRCPY_VER="5.0.1"
+SCRCPY_DIR="$HOME/.local/share/vitrum/scrcpy"
+SCRCPY_URL="https://github.com/Genymobile/scrcpy/releases/download/v${SCRCPY_VER}/scrcpy-linux-x86_64-v${SCRCPY_VER}.tar.gz"
+
+notify() {
+    command -v notify-send >/dev/null 2>&1 && notify-send -a "Duplicación del teléfono" -i vitrum-telefono "$1" "${2:-}" || true
+}
+
+read_cfg() {
+    local key="$1" def="$2"
+    local val
+    val="$(kreadconfig6 --file vitrumrc --group Telefono --key "$key" 2>/dev/null || true)"
+    echo "${val:-$def}"
+}
+
+write_cfg() {
+    kwriteconfig6 --file vitrumrc --group Telefono --key "$1" "$2" 2>/dev/null || true
+}
+
+delete_cfg() {
+    kwriteconfig6 --file vitrumrc --group Telefono --key "$1" --delete 2>/dev/null || true
+}
+
+find_scrcpy() {
+    if [ -x "$SCRCPY_DIR/scrcpy" ]; then
+        echo "$SCRCPY_DIR/scrcpy"
+    elif command -v scrcpy >/dev/null 2>&1; then
+        command -v scrcpy
+    else
+        echo ""
+    fi
+}
+
+find_adb() {
+    if command -v adb >/dev/null 2>&1; then
+        command -v adb
+    elif [ -x "$SCRCPY_DIR/adb" ]; then
+        echo "$SCRCPY_DIR/adb"
+    else
+        echo ""
+    fi
+}
+
+instalar_scrcpy() {
+    notify "Preparando duplicación…" "Descargando scrcpy ${SCRCPY_VER}"
+    local tmp
+    tmp="$(mktemp -d)"
+    trap 'rm -rf "$tmp"' RETURN
+    if ! curl -fsSL "$SCRCPY_URL" -o "$tmp/scrcpy.tar.gz"; then
+        notify "Error al descargar scrcpy" "Comprueba tu conexión a internet."
+        echo "ERROR: no se pudo descargar $SCRCPY_URL" >&2
+        return 1
+    fi
+    tar -xzf "$tmp/scrcpy.tar.gz" -C "$tmp"
+    rm -rf "$SCRCPY_DIR"
+    mkdir -p "$(dirname "$SCRCPY_DIR")" "$HOME/.local/bin"
+    mv "$tmp"/scrcpy-linux-x86_64-* "$SCRCPY_DIR"
+    ln -sf "$SCRCPY_DIR/scrcpy" "$HOME/.local/bin/scrcpy"
+    echo "OK: instalado en $SCRCPY_DIR"
+}
+
+detectar_dispositivo() {
+    local adb="$1"
+    [ -n "$adb" ] || return 1
+    local lines usb="" wifi=""
+    lines="$(timeout 1.5 "$adb" devices 2>/dev/null | awk 'NR>1 && $2=="device"{print $1}')"
+    while IFS= read -r s; do
+        [ -n "$s" ] || continue
+        if [[ "$s" == *:* || "$s" == *_adb-tls-connect* ]]; then
+            [ -z "$wifi" ] && wifi="$s"
+        else
+            [ -z "$usb" ] && usb="$s"
+        fi
+    done <<< "$lines"
+    if [ -n "$usb" ]; then
+        echo "${usb}|usb"
+        return 0
+    elif [ -n "$wifi" ]; then
+        echo "${wifi}|wifi"
+        return 0
+    fi
+    return 1
+}
+
+# Busca un teléfono anunciado por mDNS (_adb-tls-connect._tcp o _adb._tcp)
+buscar_mdns() {
+    local adb="$1"
+    [ -n "$adb" ] || return 1
+    local out addr
+    out="$(timeout 1.5 "$adb" mdns services 2>/dev/null || true)"
+    addr="$(awk '/_adb-tls-connect\._tcp/{print $NF; exit}' <<< "$out")"
+    [ -z "$addr" ] && addr="$(awk '/_adb\._tcp/{print $NF; exit}' <<< "$out")"
+    [ -n "$addr" ] && echo "$addr" && return 0
+    return 1
+}
+
+conectar_wifi_auto() {
+    local adb="$1" addr saved_ip
+    [ "$(read_cfg Vinculado true)" = "false" ] && return 1
+    if addr="$(buscar_mdns "$adb")"; then
+        timeout 2 "$adb" connect "$addr" >/dev/null 2>&1 || true
+        detectar_dispositivo "$adb" && return 0
+    fi
+    saved_ip="$(read_cfg WifiIp "")"
+    if [ -n "$saved_ip" ]; then
+        timeout 2 "$adb" connect "${saved_ip}:5555" >/dev/null 2>&1 || true
+        detectar_dispositivo "$adb" && return 0
+    fi
+    return 1
+}
+
+obtener_ip_telefono() {
+    local adb="$1" serial="$2"
+    timeout 2 "$adb" -s "$serial" shell "ip route 2>/dev/null | awk '/wlan0/ && /src/ {for(i=1;i<=NF;i++) if(\$i==\"src\") {print \$(i+1); exit}}'" 2>/dev/null | tr -d '\r\n'
+}
+
+esta_bloqueado() {
+    local adb="$1" serial="$2"
+    timeout 1 "$adb" -s "$serial" shell "dumpsys window 2>/dev/null | grep -q 'mDreamingLockscreen=true'" 2>/dev/null
+}
+
+construir_args() {
+    local -n _arr=$1
+    local title="${2:-Duplicación del teléfono}"
+    local bloqueado="${3:-0}"
+    _arr+=(--window-title="$title")
+    [ "$(read_cfg ApagarPantalla true)" = "true" ] && [ "$bloqueado" != "1" ] && _arr+=(-S)
+    [ "$(read_cfg MantenerDespierto true)" = "true" ] && _arr+=(-w)
+    [ "$(read_cfg Audio true)" = "false" ] && _arr+=(--no-audio)
+    [ "$(read_cfg SinBordes false)" = "true" ] && _arr+=(--window-borderless)
+    [ "$(read_cfg AlwaysOnTop false)" = "true" ] && _arr+=(--always-on-top)
+    local fps maxs
+    fps="$(read_cfg MaxFps 60)"
+    [ -n "$fps" ] && [ "$fps" != "0" ] && _arr+=(--max-fps="$fps")
+    maxs="$(read_cfg MaxSize 0)"
+    [ -n "$maxs" ] && [ "$maxs" != "0" ] && _arr+=(-m "$maxs")
+}
+
+lanzar_scrcpy() {
+    local scrcpy="$1" adb="$2" serial="$3" title="$4"
+    local bloqueado=0
+    if esta_bloqueado "$adb" "$serial"; then
+        bloqueado=1
+        timeout 1 "$adb" -s "$serial" shell input keyevent KEYCODE_WAKEUP >/dev/null 2>&1 || true
+    fi
+
+    local args=(-s "$serial")
+    construir_args args "$title" "$bloqueado"
+    export ADB="$adb"
+
+    if [ "$bloqueado" = "1" ] && [ "$(read_cfg ApagarPantalla true)" = "true" ]; then
+        "$scrcpy" "${args[@]}" &
+        local spid=$!
+        local i=0
+        while [ $i -lt 60 ] && kill -0 "$spid" 2>/dev/null; do
+            sleep 1
+            if ! esta_bloqueado "$adb" "$serial"; then
+                kill "$spid" 2>/dev/null || true
+                wait "$spid" 2>/dev/null || true
+                local args2=(-s "$serial")
+                construir_args args2 "$title" 0
+                exec "$scrcpy" "${args2[@]}"
+            fi
+            i=$((i + 1))
+        done
+        wait "$spid" 2>/dev/null || true
+        exit 0
+    fi
+
+    exec "$scrcpy" "${args[@]}"
+}
+
+abrir_panel_cc() {
+    local Q
+    Q="$(command -v qdbus-qt6 || command -v qdbus6 || echo qdbus)"
+    "$Q" org.vitrum.Shell /Shell org.vitrum.Shell.ControlCenterView telefono >/dev/null 2>&1 || \
+        notify "No se encontró el teléfono" "Abre Duplicar pantalla en el Centro de Control para vincularlo."
+}
+
+cmd_estado() {
+    local scrcpy adb info="" serial="" mode="none" model="" bat="" chg="0" ip="" running="0" mdns="0"
+    scrcpy="$(find_scrcpy)"
+    adb="$(find_adb)"
+    pgrep -x scrcpy >/dev/null 2>&1 && running="1"
+    echo "installed=$([ -n "$scrcpy" ] && echo 1 || echo 0)"
+    echo "running=$running"
+    echo "saved_ip=$(read_cfg WifiIp "")"
+    echo "paired=$(read_cfg Vinculado false)"
+    if [ -n "$adb" ] && info="$(detectar_dispositivo "$adb")"; then
+        serial="${info%%|*}"
+        mode="${info##*|}"
+        model="$(timeout 1 "$adb" -s "$serial" shell getprop ro.product.marketname 2>/dev/null | tr -d '\r\n')"
+        [ -z "$model" ] && model="$(timeout 1 "$adb" -s "$serial" shell getprop ro.product.model 2>/dev/null | tr -d '\r\n')"
+        local bdump st
+        bdump="$(timeout 1 "$adb" -s "$serial" shell dumpsys battery 2>/dev/null || true)"
+        bat="$(awk '/level:/{print $2; exit}' <<< "$bdump" | tr -d '\r')"
+        st="$(awk '/status:/{print $2; exit}' <<< "$bdump" | tr -d '\r')"
+        [ "$st" = "2" ] || [ "$st" = "5" ] && chg="1"
+        ip="$(obtener_ip_telefono "$adb" "$serial")"
+        echo "connected=1"
+        echo "mdns=1"
+        echo "mode=$mode"
+        echo "serial=$serial"
+        echo "model=${model:-Android}"
+        echo "battery=$bat"
+        echo "charging=$chg"
+        echo "ip=$ip"
+    else
+        [ -n "$adb" ] && buscar_mdns "$adb" >/dev/null 2>&1 && mdns="1"
+        echo "connected=0"
+        echo "mdns=$mdns"
+        echo "mode=none"
+        echo "serial="
+        echo "model=$(read_cfg PairedModel "")"
+        echo "battery="
+        echo "charging=0"
+        echo "ip="
+    fi
+}
+
+cmd_abrir() {
+    local scrcpy adb info serial ip model
+    scrcpy="$(find_scrcpy)"
+    if [ -z "$scrcpy" ]; then
+        instalar_scrcpy || exit 1
+        scrcpy="$(find_scrcpy)"
+    fi
+    adb="$(find_adb)"
+    [ -n "$adb" ] || { notify "ADB no disponible" "Ejecuta vitrum-telefono instalar."; exit 1; }
+
+    if ! info="$(detectar_dispositivo "$adb")"; then
+        info="$(conectar_wifi_auto "$adb" || true)"
+    fi
+
+    if [ -z "$info" ]; then
+        abrir_panel_cc
+        exit 1
+    fi
+
+    serial="${info%%|*}"
+    ip="$(obtener_ip_telefono "$adb" "$serial")"
+    [ -n "$ip" ] && write_cfg WifiIp "$ip"
+    model="$(timeout 1 "$adb" -s "$serial" shell getprop ro.product.model 2>/dev/null | tr -d '\r\n')"
+    [ -n "$model" ] && write_cfg PairedModel "$model"
+    write_cfg Vinculado true
+
+    lanzar_scrcpy "$scrcpy" "$adb" "$serial" "Duplicación del teléfono"
+}
+
+cmd_wifi() {
+    local scrcpy adb info serial mode ip addr
+    scrcpy="$(find_scrcpy)"
+    if [ -z "$scrcpy" ]; then
+        instalar_scrcpy || exit 1
+        scrcpy="$(find_scrcpy)"
+    fi
+    adb="$(find_adb)"
+
+    if info="$(detectar_dispositivo "$adb")"; then
+        serial="${info%%|*}"
+        mode="${info##*|}"
+        if [ "$mode" = "usb" ]; then
+            ip="$(obtener_ip_telefono "$adb" "$serial")"
+            [ -n "$ip" ] || { notify "Sin red Wi‑Fi" "Conecta el teléfono a la misma red Wi‑Fi."; exit 1; }
+            "$adb" -s "$serial" tcpip 5555 >/dev/null 2>&1
+            sleep 1
+            "$adb" connect "${ip}:5555" >/dev/null 2>&1 || true
+            write_cfg WifiIp "$ip"
+            write_cfg Vinculado true
+            notify "Conectado por Wi‑Fi" "Ya puedes desconectar el cable."
+            serial="${ip}:5555"
+        fi
+    elif info="$(conectar_wifi_auto "$adb")"; then
+        serial="${info%%|*}"
+    else
+        abrir_panel_cc
+        exit 1
+    fi
+
+    lanzar_scrcpy "$scrcpy" "$adb" "$serial" "Duplicación del teléfono"
+}
+
+cmd_emparejar() {
+    local addr="${1:-}" code="${2:-}" adb out ip
+    [ -n "$addr" ] && [ -n "$code" ] || { echo "Uso: vitrum-telefono emparejar <IP:PUERTO> <CODIGO>" >&2; exit 1; }
+    adb="$(find_adb)"
+    [ -n "$adb" ] || { echo "ADB no encontrado" >&2; exit 1; }
+    out="$("$adb" pair "$addr" "$code" 2>&1)"
+    echo "$out"
+    if grep -qi "Successfully paired" <<< "$out"; then
+        ip="${addr%%:*}"
+        write_cfg WifiIp "$ip"
+        write_cfg Vinculado true
+        return 0
+    fi
+    return 1
+}
+
+cmd_desconectar() {
+    local adb
+    pkill -x scrcpy 2>/dev/null || true
+    adb="$(find_adb)"
+    [ -n "$adb" ] && timeout 2 "$adb" disconnect >/dev/null 2>&1 || true
+}
+
+cmd_desemparejar() {
+    cmd_desconectar
+    delete_cfg WifiIp
+    delete_cfg PairedModel
+    write_cfg Vinculado false
+}
+
+cmd_app() {
+    local pkg="${1:-}" scrcpy adb info serial
+    [ -n "$pkg" ] || { echo "Uso: vitrum-telefono app <paquete>" >&2; exit 1; }
+    scrcpy="$(find_scrcpy)"
+    [ -n "$scrcpy" ] || { instalar_scrcpy || exit 1; scrcpy="$(find_scrcpy)"; }
+    adb="$(find_adb)"
+    info="$(detectar_dispositivo "$adb" || conectar_wifi_auto "$adb" || true)"
+    [ -n "$info" ] || { notify "No se encontró el teléfono" "Conecta tu teléfono para abrir la app."; exit 1; }
+    serial="${info%%|*}"
+    export ADB="$adb"
+    exec "$scrcpy" -s "$serial" \
+        --new-display=1080x2352/420 \
+        --start-app="$pkg" \
+        --no-vd-decorations \
+        --no-vd-destroy-content \
+        --display-ime-policy=local \
+        --window-title="${pkg}"
+}
+
+case "${1:-abrir}" in
+    abrir)         cmd_abrir ;;
+    wifi)          cmd_wifi ;;
+    emparejar)     shift; cmd_emparejar "$@" ;;
+    app)           shift; cmd_app "$@" ;;
+    estado)        cmd_estado ;;
+    instalar)      instalar_scrcpy ;;
+    desconectar)   cmd_desconectar ;;
+    desemparejar)  cmd_desemparejar ;;
+    cerrar)        pkill -x scrcpy 2>/dev/null || true ;;
+    *)             echo "Uso: vitrum-telefono [abrir|wifi|emparejar|app|estado|instalar|desconectar|desemparejar|cerrar]" >&2; exit 1 ;;
+esac

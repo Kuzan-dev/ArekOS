@@ -22,6 +22,7 @@ Window {
     readonly property var sections: [
         { id: "wifi", title: "Wi‑Fi", icon: "network-wireless-symbolic", color: "blue", keys: "wifi red inalámbrica" },
         { id: "bluetooth", title: "Bluetooth", icon: "network-bluetooth-symbolic", color: "blue", keys: "dispositivos" },
+        { id: "telefono", title: "Teléfono", icon: "smartphone-symbolic", color: "blue", keys: "telefono android adb scrcpy duplicar wifi espejo mirroring" },
         { id: "red", title: "Red", icon: "map-globe-symbolic", color: "blue", keys: "ethernet ip cable" },
         { id: "vpn", title: "VPN", icon: "network-vpn-symbolic", color: "blue", keys: "wireguard" },
         { id: "energia", title: "Energía", icon: "battery-full-symbolic", color: "green", keys: "batería suspender reposo rendimiento" },
@@ -49,7 +50,7 @@ Window {
         { id: "impresoras", title: "Impresoras y escáneres", icon: "printer-symbolic", color: "grey", keys: "imprimir" }
     ]
     readonly property var pageFiles: ({
-        wifi: "PageWifi", bluetooth: "PageBluetooth", red: "PageRed", vpn: "PageVpn", energia: "PageEnergia",
+        wifi: "PageWifi", bluetooth: "PageBluetooth", telefono: "PageTelefono", red: "PageRed", vpn: "PageVpn", energia: "PageEnergia",
         general: "PageGeneral", info: "PageInfo", fecha: "PageFecha", accesibilidad: "PageAccesibilidad", apariencia: "PageApariencia",
         barra: "PageBarra", dock: "PageDock", pantallas: "PagePantallas", spotlight: "PageSpotlight",
         fondo: "PageFondo", notificaciones: "PageNotificaciones", sonido: "PageSonido",

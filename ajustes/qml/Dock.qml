@@ -244,6 +244,13 @@ Window {
     // Cambiar de pantalla (o de borde) una superficie layer-shell exige volver a crearla (ocultar y mostrar)
     function remap() { visible = false; remapTimer.restart() }
     Timer { id: remapTimer; interval: 40; onTriggered: { dock.visible = true; dock.updateRegions() } }
+    // Al bloquear, el monitor entra en reposo y su salida desaparece unos segundos: vuelve a mostrar el dock
+    // en cuanto hay otra vez una pantalla real (la provisional de Qt no tiene nombre).
+    Timer {
+        interval: 1000; repeat: true
+        running: !dock.visible && !remapTimer.running
+        onTriggered: if (dock.screen && dock.screen.name !== "") { dock.visible = true; dock.updateRegions() }
+    }
     // force: tras desconectar y volver a conectar las pantallas (KVM, monitor apagado) la pantalla vuelve con el
     // mismo nombre, pero el compositor destruyó la superficie del dock: hay que volver a crearla
     function moveTo(s, force) {
@@ -422,6 +429,7 @@ Window {
                 icon: dock.trashFull ? "user-trash-full" : "user-trash"
                 name: "Papelera"
                 onClicked: Sys.detached("dolphin", ["trash:/"])
+                onMenuRequested: (x, y) => dockMenu.openTrash(this)
             }
         }
 
@@ -478,13 +486,30 @@ Window {
                 dock.save(list)
             })
             if (isWin) { sep(); add("Salir", () => tasks.requestClose(tasks.makeModelIndex(index))) }
-            // opciones del Dock, como al hacer clic derecho en el separador en macOS
             sep()
+            dockOptions(add)
+            show(item, items, acts)
+        }
+        // Papelera, como en macOS: Abrir y Vaciar Papelera (con confirmación; desactivado si está vacía)
+        function openTrash(item) {
+            const items = [], acts = []
+            const add = (text, f, enabled) => { items.push({ text: text, enabled: enabled !== false }); acts.push(f) }
+            add("Abrir", () => Sys.detached("dolphin", ["trash:/"]))
+            add("Vaciar Papelera…", () => Sys.detached("bash", ["-c",
+                "kdialog --title Papelera --warningcontinuecancel '¿Seguro que quieres eliminar permanentemente los ítems de la Papelera? No podrás deshacer esta acción.' --continue-label 'Vaciar Papelera' && ktrash6 --empty"]),
+                dock.trashFull)
+            items.push({ separator: true }); acts.push(null)
+            dockOptions(add)
+            show(item, items, acts)
+        }
+        function dockOptions(add) {
             add(dock.autohide ? "Desactivar ocultación" : "Activar ocultación",
                 () => { Sys.writeConf("vitrumrc", ["Dock"], "Autohide", dock.autohide ? "false" : "true"); dock.reload() })
             add(dock.magnify ? "Desactivar ampliación" : "Activar ampliación",
                 () => { Sys.writeConf("vitrumrc", ["Dock"], "Magnification", dock.magnify ? "false" : "true"); dock.reload() })
             add("Preferencias del Dock…", () => Sys.detached(Sys.home() + "/.local/bin/vitrum-ajustes", ["dock"]))
+        }
+        function show(item, items, acts) {
             // encima del icono, centrado (o a su lado con el Dock vertical)
             const r = item.mapToItem(null, 0, 0)
             visible = true

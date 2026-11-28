@@ -142,12 +142,16 @@ cp -r ~/.cache/vitrum-src/centro-control ~/.local/share/plasma/plasmoids/org.vit
 cp ~/.cache/vitrum-src/scripts/vitrum-cc-estado ~/.cache/vitrum-src/scripts/vitrum-cc-detalle ~/.cache/vitrum-src/scripts/vitrum-bt ~/.local/bin/
 '
 
-# 4. Menú del sistema (logo)
+# 4. Menú del sistema (logo), Calendario y Notificaciones
 sincronizar_src "menu-apple"
+sincronizar_src "calendario"
+sincronizar_src "notificaciones"
 ejecutar_en_destino '
 mkdir -p ~/.local/share/plasma/plasmoids
-rm -rf ~/.local/share/plasma/plasmoids/org.vitrum.menuapple
+rm -rf ~/.local/share/plasma/plasmoids/org.vitrum.menuapple ~/.local/share/plasma/plasmoids/org.vitrum.calendario ~/.local/share/plasma/plasmoids/org.vitrum.notificaciones
 cp -r ~/.cache/vitrum-src/menu-apple ~/.local/share/plasma/plasmoids/org.vitrum.menuapple
+cp -r ~/.cache/vitrum-src/calendario ~/.local/share/plasma/plasmoids/org.vitrum.calendario
+cp -r ~/.cache/vitrum-src/notificaciones ~/.local/share/plasma/plasmoids/org.vitrum.notificaciones
 '
 
 # 5. Iconos propios y de aplicaciones
@@ -199,7 +203,7 @@ PartOf=graphical-session.target
 After=plasma-plasmashell.service
 [Service]
 ExecStart=%h/.local/bin/vitrum-ajustes --shell
-Restart=on-failure
+Restart=always
 RestartSec=2
 Slice=session.slice
 [Install]

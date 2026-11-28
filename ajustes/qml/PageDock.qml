@@ -115,7 +115,7 @@ Page {
             title: "Agrupar las apps en carpetas"
             subtitle: "Por categoría (Internet, Oficina, Juegos…); las apps del Dock quedan sueltas"
             MacSwitch {
-                checked: Sys.readConf("vitrumrc", ["Launchpad"], "Carpetas", "true") !== "false"
+                checked: Sys.readConf("vitrumrc", ["Launchpad"], "Carpetas", "false") === "true"
                 onToggled: (v) => Sys.writeConf("vitrumrc", ["Launchpad"], "Carpetas", v ? "true" : "false")
             }
         }

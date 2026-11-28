@@ -183,6 +183,8 @@ fi
 for p_src_dst in "centro-control:org.vitrum.centrocontrol" \
                  "menu-apple:org.vitrum.menuapple" \
                  "spotlight:org.vitrum.spotlight" \
+                 "calendario:org.vitrum.calendario" \
+                 "notificaciones:org.vitrum.notificaciones" \
                  "nombre-app:org.vitrum.nombreapp"; do
     src="${p_src_dst%%:*}"
     dst="${p_src_dst##*:}"
@@ -264,7 +266,7 @@ PartOf=graphical-session.target
 After=plasma-plasmashell.service
 [Service]
 ExecStart=%h/.local/bin/vitrum-ajustes --shell
-Restart=on-failure
+Restart=always
 RestartSec=2
 Slice=session.slice
 [Install]

@@ -21,7 +21,7 @@ Window {
     LayerShell.Window.layer: LayerShell.Window.LayerOverlay
     LayerShell.Window.anchors: LayerShell.Window.AnchorTop | LayerShell.Window.AnchorBottom | LayerShell.Window.AnchorLeft | LayerShell.Window.AnchorRight
     LayerShell.Window.exclusionZone: -1
-    LayerShell.Window.keyboardInteractivity: LayerShell.Window.KeyboardInteractivityOnDemand
+    LayerShell.Window.keyboardInteractivity: LayerShell.Window.KeyboardInteractivityExclusive
 
     readonly property int barHeight: 32
     readonly property bool dark: Theme.dark
@@ -42,7 +42,65 @@ Window {
     property bool qrVisible: false
     property string qrSource: ""
     property string qrState: ""
+    property var clima: null
+    property string ciudad: ""
+    property double climaHora: 0
+    property date calHoy: new Date()
+    property date calMes: new Date(calHoy.getFullYear(), calHoy.getMonth(), 1)
+    readonly property int calPrimerDia: Qt.locale().firstDayOfWeek
+    readonly property int calDesfase: (calMes.getDay() - calPrimerDia % 7 + 7) % 7
+    readonly property int calDiasMes: new Date(calMes.getFullYear(), calMes.getMonth() + 1, 0).getDate()
+    readonly property bool calMesActual: calMes.getFullYear() === calHoy.getFullYear() && calMes.getMonth() === calHoy.getMonth()
     readonly property bool dnd: st.dnd !== undefined && st.dnd !== "" && new Date(st.dnd) > new Date()
+
+    function calMover(n) { calMes = new Date(calMes.getFullYear(), calMes.getMonth() + n, 1) }
+    function pedirClima() {
+        const c = Sys.readConf("vitrumrc", ["Clima"], "Ciudad", "Lima")
+        if (clima && ciudad === c && Date.now() - climaHora < 900000) return
+        ciudad = c
+        const lat = Sys.readConf("vitrumrc", ["Clima"], "Latitud", "-12.0464")
+        const lon = Sys.readConf("vitrumrc", ["Clima"], "Longitud", "-77.0428")
+        Sys.runAsync("clima", "curl", ["-s", "--max-time", "8",
+            "https://api.open-meteo.com/v1/forecast?latitude=" + lat + "&longitude=" + lon
+            + "&current=temperature_2m,weather_code,is_day&daily=temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=1"])
+    }
+    function leerClima(code, out) {
+        if (code !== 0 || !out) return
+        try {
+            const j = JSON.parse(out)
+            clima = {
+                temp: Math.round(j.current.temperature_2m),
+                codigo: j.current.weather_code,
+                dia: j.current.is_day === 1,
+                max: Math.round(j.daily.temperature_2m_max[0]),
+                min: Math.round(j.daily.temperature_2m_min[0])
+            }
+            climaHora = Date.now()
+        } catch (e) {}
+    }
+    function climaIcono(c, dia) {
+        if (c === 0) return dia ? "weather-clear" : "weather-clear-night"
+        if (c <= 2) return dia ? "weather-few-clouds" : "weather-few-clouds-night"
+        if (c === 3) return "weather-clouds"
+        if (c === 45 || c === 48) return "weather-fog"
+        if (c >= 51 && c <= 67) return "weather-showers"
+        if (c >= 71 && c <= 77) return "weather-snow"
+        if (c >= 80 && c <= 82) return "weather-showers-scattered"
+        if (c >= 95) return "weather-storm"
+        return "weather-clouds"
+    }
+    function climaTexto(c) {
+        if (c === 0) return "Despejado"
+        if (c <= 2) return "Parcialmente nublado"
+        if (c === 3) return "Nublado"
+        if (c === 45 || c === 48) return "Niebla"
+        if (c >= 51 && c <= 57) return "Llovizna"
+        if (c >= 61 && c <= 67) return "Lluvia"
+        if (c >= 71 && c <= 77) return "Nieve"
+        if (c >= 80 && c <= 82) return "Chubascos"
+        if (c >= 95) return "Tormenta"
+        return "Nublado"
+    }
 
     function cfgTel(k, d) { return Sys.readConf("vitrumrc", ["Telefono"], k, d) }
     function setCfgTel(k, v) { Sys.writeConf("vitrumrc", ["Telefono"], k, v) }
@@ -67,7 +125,11 @@ Window {
         Qt.callLater(updateRegions)
     }
     function close2() { stopQr(); hide(); view = "" }
-    function open(v) { view = v; pidiendoClave = ""; stopQr(); redes = []; dispositivos = []; refresh() }
+    function open(v) {
+        view = v; pidiendoClave = ""; stopQr(); redes = []; dispositivos = []
+        if (v === "calendario") { calHoy = new Date(); calMes = new Date(calHoy.getFullYear(), calHoy.getMonth(), 1); pedirClima() }
+        refresh()
+    }
 
     function refresh() {
         Sys.runAsync("cc-estado", bin + "vitrum-cc-estado")
@@ -94,6 +156,7 @@ Window {
             else if (tag === "cc-bt") cc.dispositivos = out.split("\n").filter(l => l.indexOf("|") > 0).map(l => l.split("|"))
             else if (tag === "cc-sonido") { try { cc.salidas = JSON.parse(out) } catch (e) { cc.salidas = [] } }
             else if (tag === "cc-act") cc.refresh()
+            else if (tag === "clima") cc.leerClima(code, out)
             else if (tag === "cc-qr-gen" && code === 0) {
                 const kv = {}
                 for (const line of out.split("\n")) { const i = line.indexOf("="); if (i > 0) kv[line.slice(0, i)] = line.slice(i + 1) }
@@ -312,7 +375,7 @@ Window {
             Item {
                 width: parent.width; height: 34
                 T { x: 14; anchors.verticalCenter: parent.verticalCenter; font.weight: Font.Bold
-                    text: ({ wifi: "Wi‑Fi", bt: "Bluetooth", sonido: "Sonido", concentracion: "Concentración", telefono: "Teléfono" })[cc.view] || "" }
+                    text: ({ wifi: "Wi‑Fi", bt: "Bluetooth", sonido: "Sonido", concentracion: "Concentración", telefono: "Teléfono", calendario: "Calendario" })[cc.view] || "" }
                 Switch2 {
                     visible: cc.view === "wifi" || cc.view === "bt"
                     anchors.right: parent.right; anchors.rightMargin: 14; anchors.verticalCenter: parent.verticalCenter
@@ -371,6 +434,7 @@ Window {
                             verticalAlignment: TextInput.AlignVCenter
                             echoMode: TextInput.Password; color: cc.fg; font.pixelSize: 12
                             focus: parent.visible
+                            Keys.onEscapePressed: { text = ""; cc.pidiendoClave = "" }
                             onAccepted: { cc.act("nmcli dev wifi connect '" + modelData[1].replace(/'/g, "") + "' password '" + text.replace(/'/g, "") + "'"); cc.pidiendoClave = ""; text = "" }
                             Text { visible: !parent.text; text: "Contraseña"; color: cc.fg2; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
                         }
@@ -516,11 +580,104 @@ Window {
                 title: "KDE Connect"
                 onClicked: { Sys.detached("kdeconnect-app"); cc.close2() }
             }
+            // Calendario y clima (estilo Sequoia dentro de MacPanel)
+            Column {
+                visible: cc.view === "calendario"
+                x: 14; width: detail.width - 28
+                spacing: 8
+                T {
+                    width: parent.width
+                    text: { const t = Qt.locale().toString(cc.calHoy, "dddd, d 'de' MMMM"); return t.charAt(0).toUpperCase() + t.slice(1) }
+                    font.weight: Font.DemiBold
+                }
+                Item {
+                    visible: !!cc.clima
+                    width: parent.width; height: visible ? 42 : 0
+                    Kirigami.Icon {
+                        id: climaIco
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 30; height: 30
+                        source: cc.clima ? cc.climaIcono(cc.clima.codigo, cc.clima.dia) : ""
+                        fallback: "weather-clouds"
+                    }
+                    T {
+                        id: climaTemp
+                        anchors.left: climaIco.right; anchors.leftMargin: 8; anchors.verticalCenter: parent.verticalCenter
+                        text: cc.clima ? cc.clima.temp + "°" : ""
+                        font.pixelSize: 26; font.weight: Font.Light
+                    }
+                    Column {
+                        anchors.left: climaTemp.right; anchors.leftMargin: 10; anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        T { width: parent.width; text: cc.clima ? cc.climaTexto(cc.clima.codigo) : ""; font.weight: Font.DemiBold; font.pixelSize: 12 }
+                        T { width: parent.width; text: cc.clima ? cc.ciudad + " · Máx.: " + cc.clima.max + "°  Mín.: " + cc.clima.min + "°" : ""; color: cc.fg2; font.pixelSize: 11 }
+                    }
+                }
+                Rectangle { visible: !!cc.clima; width: parent.width; height: 1; color: cc.sep }
+                Item {
+                    width: parent.width; height: 22
+                    T {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: parent.width - 56
+                        text: Qt.locale().standaloneMonthName(cc.calMes.getMonth()).toUpperCase()
+                              + (cc.calMes.getFullYear() !== cc.calHoy.getFullYear() ? " " + cc.calMes.getFullYear() : "")
+                        color: "#FF3B30"; font.pixelSize: 12; font.weight: Font.Bold
+                        MouseArea { anchors.fill: parent; onClicked: cc.calMes = new Date(cc.calHoy.getFullYear(), cc.calHoy.getMonth(), 1) }
+                    }
+                    Row {
+                        anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; spacing: 4
+                        Repeater {
+                            model: [-1, 1]
+                            Rectangle {
+                                required property int modelData
+                                width: 22; height: 22; radius: 11
+                                color: calArrHov.hovered ? cc.off : "transparent"
+                                HoverHandler { id: calArrHov }
+                                T { anchors.centerIn: parent; text: parent.modelData < 0 ? "‹" : "›"; font.pixelSize: 15 }
+                                MouseArea { anchors.fill: parent; onClicked: cc.calMover(parent.modelData) }
+                            }
+                        }
+                    }
+                }
+                Grid {
+                    width: parent.width; columns: 7
+                    readonly property real cw: width / 7
+                    Repeater {
+                        model: 7
+                        T {
+                            required property int index
+                            width: parent.cw; height: 18; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
+                            text: Qt.locale().dayName((cc.calPrimerDia + index) % 7, Locale.NarrowFormat).toUpperCase()
+                            color: cc.fg2; font.pixelSize: 10; font.weight: Font.DemiBold
+                        }
+                    }
+                    Repeater {
+                        model: cc.calDesfase + cc.calDiasMes
+                        Item {
+                            required property int index
+                            readonly property int dia: index - cc.calDesfase + 1
+                            readonly property bool esHoy: dia > 0 && cc.calMesActual && dia === cc.calHoy.getDate()
+                            width: parent.cw; height: 24
+                            Rectangle {
+                                visible: parent.esHoy
+                                anchors.centerIn: parent; width: 22; height: 22; radius: 11
+                                color: "#FF3B30"
+                            }
+                            T {
+                                anchors.centerIn: parent
+                                text: parent.dia > 0 ? String(parent.dia) : ""
+                                color: parent.esHoy ? "white" : cc.fg
+                                font.pixelSize: 12; font.weight: parent.esHoy ? Font.Bold : Font.Normal
+                            }
+                        }
+                    }
+                }
+            }
             Sep {}
             ListRow {
                 plain: true
-                title: ({ wifi: "Ajustes de Wi‑Fi…", bt: "Ajustes de Bluetooth…", sonido: "Ajustes de Sonido…", concentracion: "Ajustes de Concentración…", telefono: "Ajustes de Teléfono…" })[cc.view] || ""
-                onClicked: cc.ajustes(({ wifi: "wifi", bt: "bluetooth", sonido: "sonido", concentracion: "concentracion", telefono: "telefono" })[cc.view])
+                title: ({ wifi: "Ajustes de Wi‑Fi…", bt: "Ajustes de Bluetooth…", sonido: "Ajustes de Sonido…", concentracion: "Ajustes de Concentración…", telefono: "Ajustes de Teléfono…", calendario: "Ajustes de Fecha y hora…" })[cc.view] || ""
+                onClicked: cc.ajustes(({ wifi: "wifi", bt: "bluetooth", sonido: "sonido", concentracion: "concentracion", telefono: "telefono", calendario: "fecha" })[cc.view])
             }
         }
     }

@@ -138,6 +138,13 @@ if not find(rc, "org.vitrum.centrocontrol", top):
     cc = str(next_id(rc))
     rc = set_key(rc, f"[Containments][{top}][Applets][{cc}]", "plugin", "org.vitrum.centrocontrol")
     rc = set_key(rc, f"[Containments][{top}][Applets][{cc}]", "immutability", "1")
+if not find(rc, "org.vitrum.notificaciones", top):
+    nt = str(next_id(rc))
+    rc = set_key(rc, f"[Containments][{top}][Applets][{nt}]", "plugin", "org.vitrum.notificaciones")
+    rc = set_key(rc, f"[Containments][{top}][Applets][{nt}]", "immutability", "1")
+for c, a in find(rc, "org.vitrum.notificaciones", top):
+    rc = del_group(rc, f"[Containments][{c}][Applets][{a}][Configuration][Shortcuts]")
+    rc = set_key(rc, f"[Containments][{c}][Applets][{a}][Shortcuts]", "global", "Meta+N")
 
 for c, a in find(rc, "org.vitrum.centrocontrol", top):
     rc = del_group(rc, f"[Containments][{c}][Applets][{a}][Configuration][Shortcuts]")
@@ -153,7 +160,15 @@ if dock:
 for cont, sid in find(rc, "org.kde.plasma.marginsseparator", top):
     rc = del_applet(rc, cont, sid)
 
-# 3c) Orden exacto de la barra de menús: [logo, nombreapp, appmenu, panelspacer, systemtray, spotlight, centrocontrol, digitalclock]
+# 3b2) Reloj Vitrum (una línea + calendario/clima al pulsar) sustituye a digitalclock
+for cont, cid in find(rc, "org.kde.plasma.digitalclock", top):
+    rc = set_key(rc, f"[Containments][{cont}][Applets][{cid}]", "plugin", "org.vitrum.calendario")
+if not find(rc, "org.vitrum.calendario", top):
+    cl = str(next_id(rc))
+    rc = set_key(rc, f"[Containments][{top}][Applets][{cl}]", "plugin", "org.vitrum.calendario")
+    rc = set_key(rc, f"[Containments][{top}][Applets][{cl}]", "immutability", "1")
+
+# 3c) Orden exacto de la barra de menús
 ordered_plugins = [
     "org.vitrum.menuapple",
     "org.vitrum.nombreapp",
@@ -162,7 +177,8 @@ ordered_plugins = [
     "org.kde.plasma.systemtray",
     "org.vitrum.spotlight",
     "org.vitrum.centrocontrol",
-    "org.kde.plasma.digitalclock",
+    "org.vitrum.notificaciones",
+    "org.vitrum.calendario",
 ]
 order_ids = []
 for plug in ordered_plugins:
@@ -171,32 +187,28 @@ for plug in ordered_plugins:
         order_ids.append(found[0][1])
 rc = set_key(rc, f"[Containments][{top}][General]", "AppletOrder", ";".join(order_ids))
 
-# 3d) Bandeja mínima: red, volumen, brillo, Bluetooth… ya están en el Centro de Control.
-#     Quedan las notificaciones y los iconos de las apps; sin elementos ocultos no aparece la flecha.
+# 3d) Bandeja mínima: sin la campana vieja de KDE (las notificaciones van en org.vitrum.notificaciones).
 for h in list(groups(rc)):
     m = re.fullmatch(r"\[Containments\]\[(\d+)\]\[Applets\]\[(\d+)\]", h)
     if m:
         s_, e_ = groups(rc)[h]
         if re.search(r"^plugin=org.kde.plasma.systemtray$", rc[s_:e_], re.M):
             g = h + "[General]"
-            rc = set_key(rc, g, "extraItems", "org.kde.plasma.notifications")
+            rc = set_key(rc, g, "extraItems", "")
             rc = set_key(rc, g, "knownItems", ",".join([
                 "org.kde.plasma.notifications", "org.kde.kdeconnect", "org.kde.plasma.vault", "org.kde.kscreen",
                 "org.kde.plasma.battery", "org.kde.plasma.bluetooth", "org.kde.plasma.brightness",
                 "org.kde.plasma.cameraindicator", "org.kde.plasma.clipboard", "org.kde.plasma.devicenotifier",
                 "org.kde.plasma.keyboardindicator", "org.kde.plasma.keyboardlayout", "org.kde.plasma.manage-inputmethod",
                 "org.kde.plasma.mediacontroller", "org.kde.plasma.networkmanagement", "org.kde.plasma.printmanager",
-                "org.kde.plasma.volume", "org.kde.plasma.weather"]))
+                "org.kde.plasma.volume", "org.kde.plasma.weather", "org.kde.plasma.dwellclicker"]))
             rc = set_key(rc, g, "showAllItems", "true")
             base = h[:-1]
             for sub in [x for x in groups(rc) if x.startswith(base + "][Applets][")]:
                 m2 = re.match(re.escape(base) + r"\]\[Applets\]\[(\d+)\]", sub)
                 if not m2:
                     continue
-                head = base + "][Applets][" + m2.group(1) + "]"
-                hs, he = groups(rc).get(head, (0, 0))
-                if not re.search(r"^plugin=org.kde.plasma.notifications$", rc[hs:he], re.M):
-                    rc = del_group(rc, sub)
+                rc = del_group(rc, sub)
             rc = set_key(rc, g, "shownItems", "")
             rc = set_key(rc, g, "hiddenItems", "")
 # Sin el widget Portapapeles, Klipper lo carga vitrum-shell (Portapapeles.qml); por defecto Klipper
@@ -213,33 +225,48 @@ for key, val in (("_add panel", "false"), ("_context", "true"), ("_display_setti
                  ("remove", "false"), ("_sep1", "true"), ("_sep2", "false"), ("_sep3", "false"), ("_sep4", "false")):
     rc = set_key(rc, cm, key, val)
 
-# 3f) Reloj como en macOS: misma letra que la barra de menús (no la escala automática, que la agranda)
-for cont, cid in find(rc, "org.kde.plasma.digitalclock", top):
+# 3f) Reloj como en macOS: misma letra que la barra de menús
+for cont, cid in find(rc, "org.vitrum.calendario", top):
     g = f"[Containments][{cont}][Applets][{cid}][Configuration][Appearance]"
     for key, val in (("autoFontAndSize", "false"), ("fontFamily", "Inter"), ("fontSize", "10"), ("fontWeight", "400"),
                      ("boldText", "false"), ("showDate", "true"), ("dateFormat", "custom"),
                      ("customDateFormat", "ddd d MMM"), ("dateDisplayFormat", "BesideTime"), ("use24hFormat", "2")):
         rc = set_key(rc, g, key, val)
 
-# 4) Notificaciones con Super+N (applet anidado en la bandeja)
-for h in list(groups(rc)):
-    m = re.fullmatch(r"\[Containments\]\[(\d+)\]\[Applets\]\[(\d+)\]\[Applets\]\[(\d+)\]", h)
-    if m:
-        s, e = groups(rc)[h]
-        if re.search(r"^plugin=org.kde.plasma.notifications$", rc[s:e], re.M):
-            rc = del_group(rc, h + "[Configuration][Shortcuts]")
-            rc = set_key(rc, h + "[Shortcuts]", "global", "Meta+N")
+# 4) Campana de KDE en un panel escondido para que sigan saliendo las notificaciones emergentes
+camp = [c for c in find_panels(rc) if c != top and find(rc, "org.kde.plasma.notifications", c)]
+if camp:
+    camp = camp[0]
+else:
+    camp = str(next_id(rc))
+    for key, val in (("activityId", ""), ("formfactor", "3"), ("immutability", "1"), ("lastScreen", "0"),
+                     ("location", "5"), ("plugin", "org.kde.panel"), ("wallpaperplugin", "org.kde.image")):
+        rc = set_key(rc, f"[Containments][{camp}]", key, val)
+    na = str(next_id(rc))
+    rc = set_key(rc, f"[Containments][{camp}][Applets][{na}]", "immutability", "1")
+    rc = set_key(rc, f"[Containments][{camp}][Applets][{na}]", "plugin", "org.kde.plasma.notifications")
+    rc = set_key(rc, f"[Containments][{camp}][General]", "AppletOrder", na)
 with open(RC, "w", encoding="utf-8") as f:
     f.write(rc)
 
 # 4b) Altura (32 px) y barra pegada al borde (floating=0) en plasmashellrc
 ps = load(PS) if os.path.exists(PS) else ""
 ps = set_key(ps, f"[PlasmaViews][Panel {top}]", "floating", "0")
+for key, val in (("floating", "0"), ("panelLengthMode", "1"), ("panelVisibility", "1")):
+    ps = set_key(ps, f"[PlasmaViews][Panel {camp}]", key, val)
+ps = set_key(ps, f"[PlasmaViews][Panel {camp}][Defaults]", "thickness", "32")
 ps = set_key(ps, f"[PlasmaViews][Panel {top}][Defaults]", "thickness", "32")
 for sub in [h for h in groups(ps) if h.startswith(f"[PlasmaViews][Panel {top}][Horizontal") or h.startswith(f"[PlasmaViews][Panel {top}][Vertical")]:
     ps = set_key(ps, sub, "thickness", "32")
 with open(PS, "w", encoding="utf-8") as f:
     f.write(ps)
+
+# 4c) Notificaciones emergentes arriba a la derecha
+nr = f"{HOME}/.config/plasmanotifyrc"
+n = load(nr) if os.path.exists(nr) else ""
+n = set_key(n, "[Notifications]", "PopupPosition", "TopRight")
+with open(nr, "w", encoding="utf-8") as f:
+    f.write(n)
 
 # 5) Atajos globales
 sc = load(SC) if os.path.exists(SC) else ""

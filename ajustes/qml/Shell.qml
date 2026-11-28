@@ -24,7 +24,11 @@ QtObject {
         }
         function onSpotlightRequested() { later(() => { place(spotlight); spotlight.toggle() }) }
         function onPreviewRequested(app) { dock.debugPreview(app) }
-        function onControlCenterViewRequested(v) { if (!controlCenter.visible) { place(controlCenter); controlCenter.open2() } controlCenter.open(v) }
+        function onControlCenterViewRequested(v) {
+            if (controlCenter.visible && controlCenter.view === v) { controlCenter.close2(); return }
+            if (!controlCenter.visible) { place(controlCenter); controlCenter.open2() }
+            controlCenter.open(v)
+        }
         function onControlCenterRequested() { later(() => { place(controlCenter); controlCenter.toggle() }) }
         function onSearchRequested(text) { later(() => { place(spotlight); spotlight.search(text) }) }
     }

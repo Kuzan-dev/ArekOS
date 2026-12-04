@@ -7,7 +7,8 @@ QtObject {
     property var dock: Dock { visible: true }
     property var launchpad: Launchpad {}
     property var spotlight: Spotlight {}
-    property var controlCenter: ControlCenter {}
+    property var controlCenter: ControlCenter { onAgarreRequested: agarre.open2() }
+    property var agarre: Agarre {}
     property var portapapeles: Portapapeles {}
     // Las peticiones que llegan mientras las ventanas aún se crean (arranque por D-Bus) se aplazan
     property bool ready: false
@@ -25,6 +26,7 @@ QtObject {
         function onSpotlightRequested() { later(() => { place(spotlight); spotlight.toggle() }) }
         function onPreviewRequested(app) { dock.debugPreview(app) }
         function onControlCenterViewRequested(v) {
+            // el icono de la barra (mandos) abre su vista; otro clic la cierra, como los iconos de macOS
             if (controlCenter.visible && controlCenter.view === v) { controlCenter.close2(); return }
             if (!controlCenter.visible) { place(controlCenter); controlCenter.open2() }
             controlCenter.open(v)
@@ -118,6 +120,67 @@ QtObject {
     // superposición, con el teclado: tapaban el editor de Spectacle y se quedaban con Esc (que cerraba la captura).
     // Al arrancar Spectacle o aparecer una ventana suya se cierran, con un pequeño retraso para que la captura
     // los incluya (como en macOS).
+    // ── Avisos de los mandos (Joy-Con 2): conectado, juntos/separados, batería baja, desconectado.
+    // Nunca encima de un juego o de Pocket Dock a pantalla completa: ahí avisa Pocket Dock con su propio estilo.
+    property string mandosPrev: ""     // (el estado anterior como texto: las listas guardadas en una propiedad var pierden sus métodos)
+    property bool fullscreenActive: false
+    property var lowWarned: ({})
+    property var mandosPoll: Timer {
+        interval: 3000; running: true; repeat: true
+        onTriggered: Sys.runAsync("mandos-bg", Sys.home() + "/.local/bin/vitrum-mandos")
+    }
+    function mandosNotify(title, body) {
+        if (fullscreenActive) return
+        Sys.detached("notify-send", ["-a", "Mandos", "-i", "input-gamepad", title, body])
+    }
+    function padName(p) { return p.kind === "pair" ? "Joy-Con 2" : "Joy-Con 2 (" + p.kind + ")" }
+    function mandosChanged(st) {
+        const now = st.controllers || [], prev = mandosPrev ? (JSON.parse(mandosPrev).controllers || []) : null
+        mandosPrev = JSON.stringify(st)
+        if (prev === null) return                           // primera lectura: sin avisos de lo que ya estaba
+        const sides = l => { const r = []; for (const p of l) for (const j of p.joycons) r.push(j.addr + ":" + j.side); return r }
+        const was = sides(prev), is = sides(now)
+        const added = is.filter(x => was.indexOf(x) < 0), gone = was.filter(x => is.indexOf(x) < 0)
+        const kinds = l => l.map(p => p.kind).sort().join(",")
+        if (added.length && !gone.length) {
+            const p = now.find(p => p.joycons.some(j => added.indexOf(j.addr + ":" + j.side) >= 0))
+            if (p) mandosNotify(padName(p) + " conectado" + (p.kind === "pair" ? "s" : ""),
+                                "Jugador " + p.player + (p.kind === "pair" ? " · juntos" : " · de lado"))
+        } else if (gone.length && !added.length) {
+            for (const g of gone) mandosNotify("Joy-Con (" + g.split(":").pop() + ") desconectado", "Presiona un botón o el de sincronizar para volver")
+        } else if (kinds(prev) !== kinds(now) && is.length === was.length) {
+            mandosNotify(now.length > prev.length ? "Separados en " + now.length + " mandos" : "Joy-Con 2 juntos",
+                         now.map(p => (p.kind === "pair" ? "" : "(" + p.kind + ") ") + "Jugador " + p.player).join(" · "))
+        }
+        const lw = Object.assign({}, lowWarned)
+        for (const p of now) for (const j of p.joycons) {
+            if (j.battery >= 0 && j.battery <= 15 && !lw[j.addr]) { lw[j.addr] = true; mandosNotify("Batería baja: Joy-Con (" + j.side + ")", "Queda " + j.battery + " %. Cárgalo pronto.") }
+            else if (j.battery > 25) delete lw[j.addr]
+        }
+        lowWarned = lw
+    }
+    property var mandosWatch: Connections {
+        target: Sys
+        function onFinished(tag, code, out) {
+            if (tag !== "mandos-bg") return
+            try { const st = JSON.parse(out); if (st.driver) shell.mandosChanged(st) } catch (e) { console.warn("mandos: error", e) }
+        }
+    }
+    property var fullscreenWatch: Instantiator {
+        model: TaskManager.TasksModel { groupMode: TaskManager.TasksModel.GroupDisabled; filterByScreen: false; filterByVirtualDesktop: false; filterByActivity: false }
+        delegate: QtObject {
+            required property var model
+            readonly property bool full: model.IsActive === true && (model.IsFullScreen === true || /pocketdock/i.test(String(model.AppId || "")))
+            onFullChanged: if (full) shell.fullscreenActive = true; else Qt.callLater(shell.recheckFullscreen)
+            Component.onCompleted: if (full) shell.fullscreenActive = true
+        }
+    }
+    function recheckFullscreen() {
+        let f = false
+        for (let i = 0; i < fullscreenWatch.count; i++) if (fullscreenWatch.objectAt(i).full) f = true
+        fullscreenActive = f
+    }
+
     function closeOverlays() {
         if (launchpad.shown) launchpad.close2()
         if (spotlight.visible) spotlight.close2()

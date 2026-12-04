@@ -51,6 +51,10 @@ Window {
     readonly property int calDesfase: (calMes.getDay() - calPrimerDia % 7 + 7) % 7
     readonly property int calDiasMes: new Date(calMes.getFullYear(), calMes.getMonth() + 1, 0).getDate()
     readonly property bool calMesActual: calMes.getFullYear() === calHoy.getFullYear() && calMes.getMonth() === calHoy.getMonth()
+    // Mandos (Joy-Con 2, driver de Pocket Dock): estado de vitrum-mandos
+    property var mandos: ({})
+    readonly property var pads: mandos.controllers || []
+    signal agarreRequested()
     readonly property bool dnd: st.dnd !== undefined && st.dnd !== "" && new Date(st.dnd) > new Date()
 
     function calMover(n) { calMes = new Date(calMes.getFullYear(), calMes.getMonth() + n, 1) }
@@ -133,6 +137,7 @@ Window {
 
     function refresh() {
         Sys.runAsync("cc-estado", bin + "vitrum-cc-estado")
+        Sys.runAsync("cc-mandos", bin + "vitrum-mandos")
         if (view === "wifi") Sys.runAsync("cc-wifi", bin + "vitrum-cc-detalle", ["wifi"])
         if (view === "bt") Sys.runAsync("cc-bt", bin + "vitrum-cc-detalle", ["bt"])
         if (view === "sonido") Sys.runAsync("cc-sonido", "pactl", ["-f", "json", "list", "sinks"])
@@ -145,6 +150,15 @@ Window {
     function act(cmd) { Sys.runAsync("cc-act", "bash", ["-c", cmd]) }
     function ajustes(page) { Sys.detached(bin + "vitrum-ajustes", [page]); close2() }
     Timer { interval: 3000; repeat: true; running: cc.visible; onTriggered: cc.refresh() }
+    // en la vista de mandos el estado cambia en cuanto se conecta, se separa o se apoya un Joy-Con
+    Timer { interval: 700; repeat: true; running: cc.visible && cc.view === "mandos"; onTriggered: Sys.runAsync("cc-mandos", cc.bin + "vitrum-mandos") }
+    function mandosAct(args) { Sys.runAsync("cc-mandos", bin + "vitrum-mandos", args) }
+    function padTitle(p) { return p.kind === "pair" ? "Joy-Con 2" : "Joy-Con 2 (" + p.kind + ")" }
+    function padSub(p) {
+        const b = p.joycons.filter(j => j.battery >= 0).map(j => (p.joycons.length > 1 ? j.side + " " : "") + j.battery + " %").join(" · ")
+        const m = p.joycons.some(j => j.mouse) ? " · mouse" : ""
+        return "Jugador " + p.player + " · " + (p.kind === "pair" ? "juntos" : "de lado") + (b ? " · " + b : "") + m
+    }
     Connections {
         target: Sys
         function onFinished(tag, code, out) {
@@ -168,6 +182,7 @@ Window {
                 if (code === 0) { cc.qrVisible = false; cc.qrState = ""; cc.refresh() }
                 else if (cc.qrVisible) cc.qrState = "Código expirado"
             }
+            else if (tag === "cc-mandos") { try { cc.mandos = JSON.parse(out) } catch (e) { cc.mandos = {} } }
         }
     }
 
@@ -327,6 +342,30 @@ Window {
                     MouseArea { anchors.fill: parent; onClicked: cc.open("sonido") }
                 }
             }
+            // Mandos (solo con el driver de Pocket Dock instalado)
+            Module {
+                visible: cc.mandos.driver === true
+                width: 280; height: visible ? 61 : 0
+                HoverHandler { id: mandosHover }
+                Circle {
+                    x: 10; anchors.verticalCenter: parent.verticalCenter
+                    on: cc.pads.length > 0
+                    JoyGlyph { anchors.centerIn: parent; l: true; r: true; ink: parent.on ? "white" : cc.fg; scale: 0.8 }
+                }
+                Column {
+                    x: 44; anchors.verticalCenter: parent.verticalCenter
+                    width: parent.width - 44 - 24
+                    T { width: parent.width; text: "Mandos"; font.weight: Font.DemiBold }
+                    T {
+                        width: parent.width; color: cc.fg2; font.pixelSize: 11
+                        text: cc.pads.length === 0 ? "Ninguno conectado"
+                            : cc.pads.length === 1 ? cc.padTitle(cc.pads[0]) + " · Jugador " + cc.pads[0].player
+                            : cc.pads.length + " mandos · separados"
+                    }
+                }
+                T { visible: mandosHover.hovered; anchors.right: parent.right; anchors.rightMargin: 10; anchors.verticalCenter: parent.verticalCenter; text: "›"; font.pixelSize: 18; color: cc.fg2 }
+                MouseArea { anchors.fill: parent; onClicked: cc.open("mandos") }
+            }
             // Música
             Module {
                 width: 280; height: 61
@@ -375,7 +414,7 @@ Window {
             Item {
                 width: parent.width; height: 34
                 T { x: 14; anchors.verticalCenter: parent.verticalCenter; font.weight: Font.Bold
-                    text: ({ wifi: "Wi‑Fi", bt: "Bluetooth", sonido: "Sonido", concentracion: "Concentración", telefono: "Teléfono", calendario: "Calendario" })[cc.view] || "" }
+                    text: ({ wifi: "Wi‑Fi", bt: "Bluetooth", sonido: "Sonido", concentracion: "Concentración", telefono: "Teléfono", calendario: "Calendario", mandos: "Mandos" })[cc.view] || "" }
                 Switch2 {
                     visible: cc.view === "wifi" || cc.view === "bt"
                     anchors.right: parent.right; anchors.rightMargin: 14; anchors.verticalCenter: parent.verticalCenter
@@ -673,11 +712,114 @@ Window {
                     }
                 }
             }
+            // Mandos: los conectados, cómo se usan y el modo mouse (como el menú de AirPods de macOS)
+            Txt2 {
+                visible: cc.view === "mandos" && cc.pads.length === 0
+                text: cc.mandos.error === "permiso" ? "Sin permiso para usar los mandos" : cc.mandos.held_by ? "Los Joy-Con están en " + cc.mandos.held_by : cc.mandos.driver ? "Ningún mando conectado" : "El driver de mandos no está en marcha"
+            }
+            ListRow {   // (otro aparato de Pocket Dock los tiene: traerlos a esta PC)
+                visible: cc.view === "mandos" && cc.pads.length === 0 && !!cc.mandos.held_by; plain: true
+                title: "Traer aquí"
+                onClicked: cc.mandosAct(["traer"])
+            }
+            T {
+                visible: cc.view === "mandos" && !!cc.mandos.pending
+                x: 14; width: parent.width - 28; bottomPadding: 6
+                wrapMode: Text.WordWrap; elide: Text.ElideNone
+                color: cc.fg2; font.pixelSize: 11
+                text: (cc.mandos.pending || "") + " pide los Joy-Con: presiona A en uno para dárselos."
+            }
+            T {
+                visible: cc.view === "mandos" && cc.pads.length === 0 && cc.mandos.driver === true && !cc.mandos.held_by
+                x: 14; width: parent.width - 28; bottomPadding: 6
+                wrapMode: Text.WordWrap; elide: Text.ElideNone
+                color: cc.fg2; font.pixelSize: 11
+                text: "Para conectar un Joy-Con, mantén el botón de sincronizar de su riel hasta que las luces se muevan."
+            }
+            Repeater {
+                model: cc.view === "mandos" ? cc.pads : []
+                Item {
+                    required property var modelData
+                    width: detail.width; height: 44
+                    Rectangle {
+                        x: 14; anchors.verticalCenter: parent.verticalCenter
+                        width: 26; height: 26; radius: 13; color: cc.accent
+                        JoyGlyph { anchors.centerIn: parent; l: modelData.kind !== "R"; r: modelData.kind !== "L"; ink: "white"; scale: 0.8 }
+                    }
+                    Column {
+                        x: 48; anchors.verticalCenter: parent.verticalCenter
+                        width: parent.width - 48 - 52
+                        T { width: parent.width; text: cc.padTitle(modelData) }
+                        T { width: parent.width; text: cc.padSub(modelData); color: cc.fg2; font.pixelSize: 11 }
+                    }
+                    // luces de jugador, como las del propio Joy-Con
+                    Row {
+                        anchors.right: parent.right; anchors.rightMargin: 14; anchors.verticalCenter: parent.verticalCenter
+                        spacing: 3
+                        Repeater {
+                            model: 4
+                            Rectangle {
+                                required property int index
+                                width: 5; height: 5; radius: 1.5
+                                color: index < modelData.player ? "#30D158" : cc.off
+                            }
+                        }
+                    }
+                }
+            }
+            Header { visible: cc.view === "mandos" && cc.mandos.driver === true; text: "Cómo se usan" }
+            Seg {
+                visible: cc.view === "mandos" && cc.mandos.driver === true
+                options: [["together", "Juntos"], ["apart", "Separados"]]
+                current: cc.mandos.mode || "together"
+                onPicked: (id) => cc.mandosAct([id === "together" ? "juntos" : "separados"])
+            }
+            Item { visible: cc.view === "mandos" && cc.mandos.driver === true; width: 1; height: 6 }
+            Header { visible: cc.view === "mandos" && cc.mandos.driver === true; text: "Modo mouse" }
+            Seg {
+                visible: cc.view === "mandos" && cc.mandos.driver === true
+                options: [["off", "Apagado"], ["auto", "Automático"], ["on", "Siempre"]]
+                current: cc.mandos.mouse || "auto"
+                onPicked: (id) => cc.mandosAct(["raton", id])
+            }
+            T {
+                visible: cc.view === "mandos" && cc.mandos.driver === true
+                x: 14; width: parent.width - 28
+                topPadding: 5; bottomPadding: 3
+                wrapMode: Text.WordWrap; elide: Text.ElideNone
+                color: cc.fg2; font.pixelSize: 11
+                text: ({ off: "El sensor del riel nunca mueve el puntero.",
+                         auto: "Apoya un Joy-Con de lado en la mesa y será un mouse (R y ZR hacen clic); al levantarlo vuelve a ser mando.",
+                         on: "El sensor del riel siempre mueve el puntero." })[cc.mandos.mouse || "auto"]
+            }
+            Header { visible: cc.view === "mandos" && cc.mandos.driver === true && cc.mandos.mouse !== "off"; text: "Velocidad del mouse" }
+            Item {   // (el "DPI" del sensor del riel: de 0,2 a 3 veces)
+                visible: cc.view === "mandos" && cc.mandos.driver === true && cc.mandos.mouse !== "off"
+                width: parent.width; height: 28
+                CCSlider {
+                    x: 14; y: 4; width: parent.width - 28 - 44
+                    value: (Number(cc.mandos.mouse_speed || 1) - 0.2) / 2.8 * 100
+                    onMoved: (v) => cc.mandosAct(["velocidad", (0.2 + v / 100 * 2.8).toFixed(2)])
+                }
+                T {
+                    anchors.right: parent.right; anchors.rightMargin: 14; y: 5
+                    color: cc.fg2; font.pixelSize: 11
+                    text: Number(cc.mandos.mouse_speed || 1).toFixed(1).replace(".", ",") + "×"
+                }
+            }
+            ListRow {
+                visible: cc.view === "mandos" && cc.pads.length > 0; plain: true
+                title: "Probar vibración"
+                onClicked: cc.mandosAct(["vibrar"])
+            }
             Sep {}
             ListRow {
                 plain: true
-                title: ({ wifi: "Ajustes de Wi‑Fi…", bt: "Ajustes de Bluetooth…", sonido: "Ajustes de Sonido…", concentracion: "Ajustes de Concentración…", telefono: "Ajustes de Teléfono…", calendario: "Ajustes de Fecha y hora…" })[cc.view] || ""
-                onClicked: cc.ajustes(({ wifi: "wifi", bt: "bluetooth", sonido: "sonido", concentracion: "concentracion", telefono: "telefono", calendario: "fecha" })[cc.view])
+                title: ({ wifi: "Ajustes de Wi‑Fi…", bt: "Ajustes de Bluetooth…", sonido: "Ajustes de Sonido…", concentracion: "Ajustes de Concentración…", telefono: "Ajustes de Teléfono…", calendario: "Ajustes de Fecha y hora…", mandos: "Cambiar agarre/orden…" })[cc.view] || ""
+                onClicked: {
+                    if (cc.view === "mandos") { cc.agarreRequested(); cc.close2(); return }
+                    cc.ajustes(({ wifi: "wifi", bt: "bluetooth", sonido: "sonido", concentracion: "concentracion", telefono: "telefono", calendario: "fecha" })[cc.view])
+                }
             }
         }
     }
@@ -816,6 +958,50 @@ Window {
         }
         HoverHandler { id: lrHover }
         MouseArea { anchors.fill: parent; onClicked: lr.clicked() }
+    }
+    // control segmentado (como el de macOS): la opción elegida en una pastilla clara
+    component Seg: Rectangle {
+        id: seg
+        property var options: []
+        property string current: ""
+        signal picked(string id)
+        x: 14; width: parent ? parent.width - 28 : 0; height: visible ? 26 : 0
+        radius: 7
+        color: cc.dark ? Qt.rgba(0, 0, 0, 0.22) : Qt.rgba(0, 0, 0, 0.07)
+        Row {
+            anchors.fill: parent; anchors.margins: 2
+            Repeater {
+                model: seg.options
+                Rectangle {
+                    required property var modelData
+                    width: (seg.width - 4) / seg.options.length; height: seg.height - 4
+                    radius: 5
+                    readonly property bool sel: modelData[0] === seg.current
+                    color: sel ? (cc.dark ? Qt.rgba(1, 1, 1, 0.24) : "white") : "transparent"
+                    border.width: sel && !cc.dark ? 0.5 : 0; border.color: Qt.rgba(0, 0, 0, 0.12)
+                    T { anchors.centerIn: parent; text: modelData[1]; font.pixelSize: 12; font.weight: parent.sel ? Font.DemiBold : Font.Normal }
+                    MouseArea { anchors.fill: parent; onClicked: seg.picked(modelData[0]) }
+                }
+            }
+        }
+    }
+    // dibujo de los Joy-Con: el izquierdo con la palanca arriba, el derecho con la palanca abajo
+    component JoyGlyph: Row {
+        property bool l: true
+        property bool r: true
+        property color ink: cc.fg
+        spacing: 1.5
+        Repeater {
+            model: [parent.l, parent.r]
+            Rectangle {
+                required property var modelData
+                required property int index
+                visible: modelData
+                width: 6; height: 15; radius: 3
+                color: "transparent"; border.width: 1.3; border.color: parent.ink
+                Rectangle { width: 2.6; height: 2.6; radius: 1.3; anchors.horizontalCenter: parent.horizontalCenter; y: index === 0 ? 3 : parent.height - 3 - height; color: parent.parent.ink }
+            }
+        }
     }
     component CCSlider: Item {
         id: sl

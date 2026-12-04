@@ -1,0 +1,41 @@
+#!/usr/bin/python3
+"""Mandos (Joy-Con 2) para el Centro de Control y la barra de menús: habla con el driver de Pocket Dock
+(pocketdock-joycon2, servicio del sistema) por su socket. Imprime siempre una línea JSON con el estado.
+  vitrum-mandos [estado]            estado
+  vitrum-mandos juntos|separados    cómo se usan los Joy-Con
+  vitrum-mandos raton auto|on|off   modo mouse
+  vitrum-mandos velocidad 0.2-3     velocidad del mouse
+  vitrum-mandos agarre on|off       pantalla Cambiar agarre/orden abierta (los gestos solo valen con ella)
+  vitrum-mandos vibrar              prueba de vibración
+  vitrum-mandos traer               traer a esta PC los Joy-Con que tiene otro aparato
+Sin el driver (o sin permiso: el usuario debe estar en el grupo gamers): {"driver": false}."""
+import json, os, socket, sys
+
+CTL = os.environ.get("POCKETDOCK_JC2_CTL", "/run/pocketdock-joycon2/ctl")
+
+def send(q):
+    try:
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); s.settimeout(2); s.connect(CTL)
+        s.sendall((json.dumps(q) + "\n").encode())
+        r = json.loads(s.makefile().readline())
+        if r.get("error") == "permiso": return {"driver": False, "error": "permiso"}   # (una cuenta sin Joy-Con: vitrum fuera de pruebas)
+        r["driver"] = True
+        return r
+    except PermissionError:
+        return {"driver": False, "error": "permiso"}
+    except Exception:
+        return {"driver": False}
+
+a = sys.argv[1:] or ["estado"]
+c = a[0]
+v = a[1] if len(a) > 1 else ""
+if c in ("juntos", "separados"): q = {"cmd": "mode", "value": "together" if c == "juntos" else "apart"}
+elif c == "raton": q = {"cmd": "mouse", "value": v if v in ("auto", "on", "off") else "auto"}
+elif c == "velocidad":   # (la velocidad del mouse, de 0,2 a 3)
+    try: q = {"cmd": "mouse_speed", "value": max(0.2, min(3.0, float(v)))}
+    except ValueError: q = {"cmd": "status"}
+elif c == "agarre": q = {"cmd": "assign", "value": v != "off"}
+elif c == "vibrar": q = {"cmd": "rumble_test"}
+elif c == "traer": q = {"cmd": "claim"}   # (los Joy-Con que tiene el teléfono o la TV vuelven a esta PC)
+else: q = {"cmd": "status"}
+print(json.dumps(send(q)))

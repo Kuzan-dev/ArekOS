@@ -134,6 +134,10 @@ if not find(rc, "org.vitrum.spotlight", top):
     sp = str(next_id(rc))
     rc = set_key(rc, f"[Containments][{top}][Applets][{sp}]", "plugin", "org.vitrum.spotlight")
     rc = set_key(rc, f"[Containments][{top}][Applets][{sp}]", "immutability", "1")
+if not find(rc, "org.vitrum.mandos", top):   # icono de los mandos (solo se ve con mandos conectados)
+    md = str(next_id(rc))
+    rc = set_key(rc, f"[Containments][{top}][Applets][{md}]", "plugin", "org.vitrum.mandos")
+    rc = set_key(rc, f"[Containments][{top}][Applets][{md}]", "immutability", "1")
 if not find(rc, "org.vitrum.centrocontrol", top):
     cc = str(next_id(rc))
     rc = set_key(rc, f"[Containments][{top}][Applets][{cc}]", "plugin", "org.vitrum.centrocontrol")
@@ -175,6 +179,7 @@ ordered_plugins = [
     "org.kde.plasma.appmenu",
     "org.kde.plasma.panelspacer",
     "org.kde.plasma.systemtray",
+    "org.vitrum.mandos",
     "org.vitrum.spotlight",
     "org.vitrum.centrocontrol",
     "org.vitrum.notificaciones",

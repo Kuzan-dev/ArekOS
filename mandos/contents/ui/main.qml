@@ -37,17 +37,18 @@ PlasmoidItem {
     Timer { id: pressedLook; interval: 180 }
 
     compactRepresentation: MouseArea {
-        readonly property int w: root.shown ? (root.apart ? 40 : 30) + 14 : 0   // (7 px a cada lado: aire con sus vecinos)
+        // (medido en la barra: con esto queda a 16 px de la bandeja y de la lupa, como los demás)
+        readonly property int w: root.shown ? (root.apart ? (root.pads.length > 1 ? 40 : 29) : 27) : 0
         Layout.preferredWidth: w
         Layout.minimumWidth: w
         Layout.maximumWidth: w
         visible: root.shown
-        clip: true   // (oculto, el panel le da 0 px: sin esto el dibujo caía encima de la lupa)
+        clip: !root.shown   // (oculto, el panel le da 0 px: sin esto el dibujo caía encima de la lupa)
         onClicked: root.toggle()
         Rectangle {
             visible: root.shown
-            anchors.centerIn: parent
-            width: parent.width - 10; height: 20; radius: 5
+            anchors.centerIn: parent; anchors.horizontalCenterOffset: -3
+            width: parent.width - 2; height: 20; radius: 5
             color: parent.pressed || pressedLook.running ? Qt.rgba(1, 1, 1, 0.25) : "transparent"
             Row {
                 anchors.centerIn: parent

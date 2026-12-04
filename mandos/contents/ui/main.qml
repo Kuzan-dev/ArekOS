@@ -13,6 +13,7 @@ PlasmoidItem {
     preferredRepresentation: compactRepresentation
     activationTogglesExpanded: false
     Plasmoid.backgroundHints: PlasmaCore.Types.NoBackground
+    Plasmoid.status: shown ? PlasmaCore.Types.ActiveStatus : PlasmaCore.Types.HiddenStatus   // (sin mandos: ni sitio ni dibujo)
 
     property var st: ({})
     readonly property var pads: st.controllers || []
@@ -36,16 +37,17 @@ PlasmoidItem {
     Timer { id: pressedLook; interval: 180 }
 
     compactRepresentation: MouseArea {
-        readonly property int w: root.shown ? (root.apart ? 40 : 30) : 0
+        readonly property int w: root.shown ? (root.apart ? 40 : 30) + 14 : 0   // (7 px a cada lado: aire con sus vecinos)
         Layout.preferredWidth: w
         Layout.minimumWidth: w
         Layout.maximumWidth: w
         visible: root.shown
+        clip: true   // (oculto, el panel le da 0 px: sin esto el dibujo caía encima de la lupa)
         onClicked: root.toggle()
         Rectangle {
-            anchors.verticalCenter: parent.verticalCenter
-            x: 0
-            width: parent.width - 4; height: 20; radius: 5
+            visible: root.shown
+            anchors.centerIn: parent
+            width: parent.width - 10; height: 20; radius: 5
             color: parent.pressed || pressedLook.running ? Qt.rgba(1, 1, 1, 0.25) : "transparent"
             Row {
                 anchors.centerIn: parent

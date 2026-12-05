@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Subir el volumen de la app activa
+Comment=Mezclador de Vitrum
+Exec=dbus-send --session --print-reply --type=method_call --dest=org.vitrum.Shell /Shell org.vitrum.Shell.AppVolume int32:5
+Icon=audio-volume-high
+NoDisplay=true
+X-KDE-Shortcuts=Meta+Volume Up,Meta+Shift+PgUp
+StartupNotify=false

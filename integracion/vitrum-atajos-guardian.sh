@@ -7,3 +7,6 @@ kwriteconfig6 --file kglobalshortcutsrc --group services --group org.kde.krunner
 kwriteconfig6 --file kglobalshortcutsrc --group services --group org.vitrum.launchpad.desktop --key _launch "Meta"
 kwriteconfig6 --file kglobalshortcutsrc --group services --group org.vitrum.spotlight-atajo.desktop --key _launch "Meta+Space"$'\t'"Alt+Space"$'\t'"Meta+S"
 kwriteconfig6 --file kglobalshortcutsrc --group services --group org.vitrum.vistarapida.desktop --key _launch "Meta+Y"
+# Volumen de la app activa (mezclador): Super + teclas de volumen; sin teclas de volumen, Super+Shift+Re Pág/Av Pág
+kwriteconfig6 --file kglobalshortcutsrc --group services --group org.vitrum.volumen-subir.desktop --key _launch "Meta+Volume Up"$'\t'"Meta+Shift+PgUp"
+kwriteconfig6 --file kglobalshortcutsrc --group services --group org.vitrum.volumen-bajar.desktop --key _launch "Meta+Volume Down"$'\t'"Meta+Shift+PgDown"

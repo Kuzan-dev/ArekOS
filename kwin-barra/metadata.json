@@ -1,0 +1,14 @@
+{
+    "KPlugin": {
+        "Id": "vitrumbarra",
+        "Name": "Vitrum: barra de menús sin foco atenuada",
+        "Description": "Con la barra de menús en varias pantallas, la de las pantallas sin la ventana activa se atenúa, como en macOS.",
+        "Authors": [{ "Name": "ArekOS" }],
+        "License": "GPL-2.0-or-later",
+        "Version": "1.0",
+        "EnabledByDefault": true
+    },
+    "X-Plasma-API": "javascript",
+    "X-Plasma-MainScript": "code/main.js",
+    "KPackageStructure": "KWin/Script"
+}

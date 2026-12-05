@@ -9,6 +9,8 @@ f=~/.config/$rc
 tray=$(awk '/^\[Containments\]\[[0-9]+\]\[Applets\]\[[0-9]+\]$/{g=$0} /^plugin=org.kde.plasma.systemtray$/{gsub(/[][]/," ",g); split(g,a," "); print a[2]"/Applets/"a[4]; exit}' "$f")
 
 escribir() {
+    # copias de la barra en otras pantallas (vitrum-barras): fuera antes de editar; se rehacen al volver Plasma
+    ~/.local/bin/vitrum-barras --quitar-archivo 2>/dev/null
     for arg in "$@"; do
         IFS=';' read -r ruta clave valor <<<"$arg"
         ruta=${ruta//@tray/$tray}
@@ -23,3 +25,4 @@ if systemctl --user -q is-active plasma-plasmashell.service 2>/dev/null; then
 else
     kquitapp6 plasmashell >/dev/null 2>&1; sleep 1; escribir "$@"; (setsid plasmashell >/dev/null 2>&1 &)
 fi
+(setsid bash -c 'sleep 6; exec ~/.local/bin/vitrum-barras' >/dev/null 2>&1 &)

@@ -163,7 +163,7 @@ cp -r "$REPO_DIR/ajustes/qml" "$HOME/.local/share/vitrum-ajustes/"
 for s in vitrum-modo vitrum-plasma-set vitrum-disposicion vitrum-esquemas vitrum-klassy \
          vitrum-bandeja vitrum-brillo vitrum-raton vitrum-pantalla-cambio \
          vitrum-cc-estado vitrum-cc-detalle vitrum-bt vitrum-vista-rapida vitrum-desenfoque-construir vitrum-zen vitrum-steam vitrum-waywallen \
-         vitrum-telefono vitrum-telefono-qr.py vitrum-mandos \
+         vitrum-telefono vitrum-telefono-qr.py vitrum-mandos vitrum-mezclador vitrum-barras \
          crunchyroll crunchyroll-gamepad-bridge.py; do
     [ -f "$REPO_DIR/scripts/$s" ] || continue
     cp "$REPO_DIR/scripts/$s" "$HOME/.local/bin/$s"
@@ -217,7 +217,15 @@ cp "$REPO_DIR/integracion/org.vitrum.vistarapida.desktop" \
    "$REPO_DIR/integracion/vitrum-icon-patcher.desktop" \
    "$REPO_DIR/integracion/vitrum-window-patcher.desktop" \
    "$REPO_DIR/integracion/crunchyroll.desktop" \
+   "$REPO_DIR/integracion/org.vitrum.volumen-subir.desktop" \
+   "$REPO_DIR/integracion/org.vitrum.volumen-bajar.desktop" \
    "$HOME/.local/share/applications/"
+
+# Barra de menús en varias pantallas: la de las pantallas sin la ventana activa se atenúa (script de KWin)
+rm -rf "$HOME/.local/share/kwin/scripts/vitrumbarra"
+mkdir -p "$HOME/.local/share/kwin/scripts"
+cp -r "$REPO_DIR/kwin-barra" "$HOME/.local/share/kwin/scripts/vitrumbarra"
+kwriteconfig6 --file kwinrc --group Plugins --key vitrumbarraEnabled true
 
 cat > "$HOME/.local/share/applications/org.vitrum.ajustes.desktop" <<EOF
 [Desktop Entry]

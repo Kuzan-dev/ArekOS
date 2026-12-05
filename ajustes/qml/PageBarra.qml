@@ -95,6 +95,71 @@ Page {
         }
     }
 
+    // Barra en las pantallas secundarias (vitrum-barras), como macOS con «Las pantallas tienen Spaces
+    // independientes»: la misma barra en cada pantalla, atenuada donde no está la ventana activa (script de
+    // KWin vitrumbarra). La principal siempre la tiene; las HDMI (la TV) empiezan sin barra.
+    property var pantallas: ({ todas: true, outputs: [] })
+    readonly property var secundarias: (pantallas.outputs || []).filter(o => !o.primary)
+    property bool atenuar: Sys.readConf("kwinrc", ["Script-vitrumbarra"], "Atenuar", "true") !== "false"
+    function leerPantallas() { Sys.runAsync("barras-estado", Sys.home() + "/.local/bin/vitrum-barras", ["--estado"]) }
+    function aplicarBarras() { Sys.runAsync("barras-sync", Sys.home() + "/.local/bin/vitrum-barras") }
+    function setExcluida(name, excl) {
+        let list = (pantallas.outputs || []).filter(o => !o.primary && o.excluded && o.name !== name).map(o => o.name)
+        if (excl) list.push(name)
+        Sys.writeConf("vitrumrc", ["Barra"], "Excluidas", list.join(","))
+        aplicarBarras()
+    }
+    Connections {
+        target: Sys
+        function onFinished(tag, code, out) {
+            if (tag === "barras-estado") { try { p.pantallas = JSON.parse(out) } catch (e) {} }
+            else if (tag === "barras-sync") p.leerPantallas()
+        }
+    }
+    Component.onCompleted: leerPantallas()
+    SectionHeader { text: "Pantallas"; visible: p.secundarias.length > 0 }
+    Card {
+        visible: p.secundarias.length > 0
+        RowItem {
+            title: "Mostrar en todas las pantallas"
+            subtitle: "Cada pantalla tiene su propia barra de menús, como en macOS"
+            MacSwitch {
+                checked: p.pantallas.todas
+                onToggled: (v) => { Sys.writeConf("vitrumrc", ["Barra"], "TodasLasPantallas", v ? "true" : "false"); p.aplicarBarras() }
+            }
+        }
+        Repeater {
+            model: p.secundarias
+            RowItem {
+                required property var modelData
+                title: modelData.name
+                subtitle: modelData.size + (/^HDMI/i.test(modelData.name) ? " · TV" : "")
+                dimmed: !p.pantallas.todas
+                MacSwitch {
+                    enabled2: p.pantallas.todas
+                    checked: !modelData.excluded
+                    onToggled: (v) => p.setExcluida(modelData.name, !v)
+                }
+            }
+        }
+        RowItem {
+            title: "Atenuar la barra en las pantallas sin foco"
+            subtitle: "La barra de la pantalla en la que trabajas se ve normal y las demás más apagadas"
+            MacSwitch {
+                checked: p.atenuar
+                onToggled: (v) => {
+                    p.atenuar = v
+                    Sys.writeConf("kwinrc", ["Script-vitrumbarra"], "Atenuar", v ? "true" : "false")
+                    Sys.runAsync("kwin-reconf", "dbus-send", ["--session", "--print-reply", "--type=method_call", "--dest=org.kde.KWin", "/KWin", "org.kde.KWin.reconfigure"])
+                }
+            }
+        }
+    }
+    Note {
+        visible: p.secundarias.length > 0
+        text: "La pantalla principal siempre tiene barra. La TV empieza sin barra para no tapar juegos ni Pocket Dock a pantalla completa."
+    }
+
     SectionHeader { text: "Controles de la barra de menús" }
     Card {
         RowItem {

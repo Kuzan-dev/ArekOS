@@ -24,6 +24,8 @@
 #include <QRegion>
 #include <QScreen>
 #include <QStandardPaths>
+#include <QTimer>
+#include <QHash>
 
 #include <KApplicationTrader>
 #include <KConfig>
@@ -64,6 +66,27 @@ public:
                 Q_EMIT finished(tag, -1, {}, p->errorString());
                 p->deleteLater();
             }
+        });
+        p->start(prog, args);
+    }
+
+    // Proceso largo que escribe líneas (p. ej. «pactl subscribe»): cada línea llega por line(tag, texto).
+    // Si el proceso termina se vuelve a lanzar a los 2 s (PipeWire reiniciado, etc.).
+    // (uno por etiqueta: pedirlo otra vez con la misma etiqueta no lanza otro)
+    Q_INVOKABLE void watchLines(const QString &tag, const QString &prog, const QStringList &args = {})
+    {
+        if (m_watchers.contains(tag))
+            return;
+        auto *p = new QProcess(this);
+        m_watchers.insert(tag, p);
+        connect(p, &QProcess::readyReadStandardOutput, this, [this, p, tag]() {
+            while (p->canReadLine())
+                Q_EMIT line(tag, QString::fromUtf8(p->readLine()).trimmed());
+        });
+        connect(p, &QProcess::finished, this, [this, p, tag, prog, args](int, QProcess::ExitStatus) {
+            p->deleteLater();
+            m_watchers.remove(tag);
+            QTimer::singleShot(2000, this, [this, tag, prog, args]() { watchLines(tag, prog, args); });
         });
         p->start(prog, args);
     }
@@ -365,9 +388,11 @@ Q_SIGNALS:
     void finished(const QString &tag, int code, const QString &out, const QString &err);
     void serviceRegistered(const QString &name);
     void faceChanged();
+    void line(const QString &tag, const QString &text);
 
 private:
     int m_faceRevision = 0;
+    QHash<QString, QProcess *> m_watchers;
     static KConfigGroup group(KConfig &cfg, const QStringList &groups)
     {
         KConfigGroup g = cfg.group(groups.value(0));
@@ -393,7 +418,13 @@ public Q_SLOTS:
     Q_SCRIPTABLE void Search(const QString &text) { Q_EMIT searchRequested(text); }
     // muestra la vista previa de ventanas de una app del Dock (pruebas sin ratón)
     Q_SCRIPTABLE void PreviewApp(const QString &appId) { Q_EMIT previewRequested(appId); }
+    // volumen de la app activa (Super + teclas de volumen): delta en %, 0 = silenciar/activar
+    Q_SCRIPTABLE void AppVolume(int delta) { Q_EMIT appVolumeRequested(delta); }
+    // barras de menús de las pantallas secundarias (Ajustes › Barra de menús)
+    Q_SCRIPTABLE void SyncBars() { Q_EMIT syncBarsRequested(); }
 Q_SIGNALS:
+    void appVolumeRequested(int delta);
+    void syncBarsRequested();
     void previewRequested(const QString &appId);
     void controlCenterRequested();
     void controlCenterViewRequested(const QString &view);

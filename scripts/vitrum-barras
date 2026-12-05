@@ -1,0 +1,190 @@
+#!/usr/bin/env python3
+"""vitrum-barras: la barra de menús también en las pantallas secundarias, como macOS con
+«Las pantallas tienen Spaces independientes».
+
+  vitrum-barras                 sincroniza: crea o quita las copias según vitrumrc [Barra]
+  vitrum-barras --estado        JSON con las pantallas y si llevan barra (lo usa Ajustes › Barra de menús)
+  vitrum-barras --quitar-archivo  con plasmashell PARADO: quita las copias del archivo de Plasma
+                                (vitrum-bandeja y vitrum-plasma-set lo llaman antes de editar la barra
+                                principal; al volver Plasma, vitrum-shell las rehace iguales)
+
+Cada copia es un panel de Plasma con los mismos widgets y la misma configuración que la barra principal
+(sin los atajos globales, que solo tiene la principal), marcado con vitrumCopia=true y la firma de la
+principal: si la principal cambia (reloj, bandeja, ocultar…), la copia se rehace.
+
+vitrumrc [Barra]:
+  TodasLasPantallas=true|false   (por defecto true)
+  Excluidas=HDMI-A-1,…           pantallas sin barra; si no existe la clave, las HDMI (la TV) quedan fuera
+"""
+import json, os, re, subprocess, sys
+
+HOME = os.path.expanduser("~")
+RC = f"{HOME}/.config/plasma-org.kde.plasma.desktop-appletsrc"
+
+
+def kread(key, default=None):
+    r = subprocess.run(["kreadconfig6", "--file", "vitrumrc", "--group", "Barra", "--key", key],
+                       capture_output=True, text=True)
+    v = r.stdout.strip()
+    if v == "" and default is not None:
+        # distinguir «no existe» de «vacía»: Excluidas="" significa ninguna excluida
+        txt = open(f"{HOME}/.config/vitrumrc", encoding="utf-8").read() if os.path.exists(f"{HOME}/.config/vitrumrc") else ""
+        g = re.search(r"^\[Barra\]\n(.*?)(?=^\[|\Z)", txt, re.M | re.S)
+        if not (g and re.search(rf"^{re.escape(key)}=", g.group(1), re.M)):
+            return default
+    return v
+
+
+def outputs():
+    try:
+        o = json.loads(subprocess.run(["kscreen-doctor", "-j"], capture_output=True, text=True, timeout=5).stdout)["outputs"]
+    except Exception:
+        return []
+    o = [x for x in o if x.get("enabled") and x.get("connected", True)]
+    o.sort(key=lambda x: x.get("priority", 99))
+    return o
+
+
+def settings(outs):
+    todas = kread("TodasLasPantallas", "true") != "false"
+    exc = kread("Excluidas", None)
+    if exc is None:
+        excl = {x["name"] for x in outs if x["name"].upper().startswith("HDMI")}
+    else:
+        excl = {x for x in exc.split(",") if x}
+    return todas, excl
+
+
+def plasma(js):
+    r = subprocess.run(["qdbus-qt6", "org.kde.plasmashell", "/PlasmaShell", "org.kde.PlasmaShell.evaluateScript", js],
+                       capture_output=True, text=True, timeout=20)
+    return r.returncode == 0, r.stdout.strip()
+
+
+SYNC_JS = r"""
+var want = %s;
+var SKIP_KEYS = ["activityId", "formfactor", "immutability", "lastScreen", "location", "plugin", "wallpaperplugin"];
+var SKIP_GROUPS = ["Applets", "Shortcuts", "ConfigDialog"];
+function isCopy(p) { p.currentConfigGroup = ["General"]; return p.readConfig("vitrumCopia", "") == "true"; }
+var main = null, copies = [];
+panels().forEach(function (p) {
+    if (p.location != "top") return;
+    if (isCopy(p)) copies.push(p);
+    else if (!main || p.screen == 0) main = p;
+});
+if (!main) { print("sin-barra"); } else {
+    // configuración de un widget como lista [[ruta, clave, valor]…] (hasta 3 niveles de grupos)
+    function dump(w, path, out, depth) {
+        w.currentConfigGroup = path;
+        var keys = w.configKeys.slice().sort();
+        keys.forEach(function (k) { if (path.length || SKIP_KEYS.indexOf(k) < 0) out.push([path.slice(), k, String(w.readConfig(k))]); });
+        if (depth >= 3) return;
+        w.currentConfigGroup = path;
+        var groups = w.configGroups.slice().sort();
+        groups.forEach(function (g) { if (SKIP_GROUPS.indexOf(g) < 0) dump(w, path.concat([g]), out, depth + 1); });
+    }
+    main.currentConfigGroup = ["General"];
+    var order = String(main.readConfig("AppletOrder", "")).split(";").filter(function (x) { return x; });
+    var ws = main.widgets();
+    ws.sort(function (a, b) {
+        var ia = order.indexOf(String(a.id)), ib = order.indexOf(String(b.id));
+        return (ia < 0 ? 999 : ia) - (ib < 0 ? 999 : ib);
+    });
+    var spec = ws.map(function (w) { var c = []; dump(w, [], c, 0); return { type: w.type, cfg: c }; });
+    var sigText = JSON.stringify([spec, main.height, main.hiding, main.opacity, main.floating]);
+    var h = 5381;
+    for (var i = 0; i < sigText.length; i++) h = ((h * 33) ^ sigText.charCodeAt(i)) >>> 0;
+    var firma = String(h);
+    var wantIds = [];
+    want.forEach(function (c) { var id = screenForConnector(c); if (id >= 0 && id != main.screen && wantIds.indexOf(id) < 0) wantIds.push(id); });
+    var seen = {}, removed = 0, created = 0;
+    copies.forEach(function (p) {
+        p.currentConfigGroup = ["General"];
+        var ok = wantIds.indexOf(p.screen) >= 0 && p.readConfig("vitrumFirma", "") == firma && !seen[p.screen];
+        if (ok) seen[p.screen] = true; else { p.remove(); removed++; }
+    });
+    wantIds.forEach(function (id) {
+        if (seen[id]) return;
+        var p = new Panel("org.kde.panel");
+        p.screen = id;
+        p.location = "top";
+        p.height = main.height;
+        p.hiding = main.hiding;
+        p.opacity = main.opacity;
+        p.floating = main.floating;
+        p.lengthMode = main.lengthMode;
+        spec.forEach(function (s) {
+            var w = p.addWidget(s.type);
+            if (!w) return;
+            s.cfg.forEach(function (e) { w.currentConfigGroup = e[0]; w.writeConfig(e[1], e[2]); });
+            try { w.reloadConfig(); } catch (e) {}
+        });
+        p.currentConfigGroup = ["General"];
+        p.writeConfig("vitrumCopia", "true");
+        p.writeConfig("vitrumFirma", firma);
+        created++;
+    });
+    print("principal=" + main.screen + " copias=" + JSON.stringify(wantIds) + " creadas=" + created + " quitadas=" + removed);
+}
+"""
+
+
+def sync():
+    outs = outputs()
+    todas, excl = settings(outs)
+    want = [x["name"] for x in outs[1:] if todas and x["name"] not in excl] if outs else []
+    ok, out = plasma(SYNC_JS % json.dumps(want))
+    print(out if ok else "plasmashell no responde")
+
+
+def estado():
+    outs = outputs()
+    todas, excl = settings(outs)
+    res = []
+    for i, x in enumerate(outs):
+        size = x.get("size") or {}
+        modes = {m["id"]: m for m in x.get("modes", [])}
+        m = modes.get(x.get("currentModeId"), {}).get("size", {})
+        res.append({"name": x["name"], "primary": i == 0, "on": i == 0 or (todas and x["name"] not in excl),
+                    "excluded": x["name"] in excl, "size": f'{m.get("width", size.get("width", 0))}×{m.get("height", size.get("height", 0))}'})
+    print(json.dumps({"todas": todas, "outputs": res}, ensure_ascii=False))
+
+
+def quitar_archivo():
+    """Quita del archivo de Plasma los paneles marcados como copia (con plasmashell parado)."""
+    if not os.path.exists(RC):
+        return
+    text = open(RC, encoding="utf-8").read()
+    heads = [(m.group(0), m.start()) for m in re.finditer(r"^\[.*\]$", text, re.M)]
+    blocks = {h: (s, heads[i + 1][1] if i + 1 < len(heads) else len(text)) for i, (h, s) in enumerate(heads)}
+    copies = []
+    for h, (s, e) in blocks.items():
+        m = re.fullmatch(r"\[Containments\]\[(\d+)\]\[General\]", h)
+        if m and re.search(r"^vitrumCopia=true$", text[s:e], re.M):
+            copies.append(m.group(1))
+    if not copies:
+        return
+    drop = [h for h in blocks if any(h.startswith(f"[Containments][{c}]") for c in copies)]
+    for h in sorted(drop, key=lambda x: -blocks[x][0]):
+        s, e = blocks[h]
+        text = text[:s] + text[e:]
+    with open(RC, "w", encoding="utf-8") as f:
+        f.write(text)
+    # sus vistas en plasmashellrc ([PlasmaViews][Panel N])
+    ps = f"{HOME}/.config/plasmashellrc"
+    if os.path.exists(ps):
+        t = open(ps, encoding="utf-8").read()
+        for c in copies:
+            t = re.sub(rf"^\[PlasmaViews\]\[Panel {c}\][^\n]*\n(?:(?!\[)[^\n]*\n?)*", "", t, flags=re.M)
+        with open(ps, "w", encoding="utf-8") as f:
+            f.write(t)
+
+
+if __name__ == "__main__":
+    arg = sys.argv[1] if len(sys.argv) > 1 else ""
+    if arg == "--estado":
+        estado()
+    elif arg == "--quitar-archivo":
+        quitar_archivo()
+    else:
+        sync()

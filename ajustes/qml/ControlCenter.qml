@@ -39,6 +39,7 @@ Window {
     property var dispositivos: []
     property var salidas: []
     property string pidiendoClave: ""
+    property var mixer: null                 // Mezclador (volumen por app), lo pone Shell.qml
     property bool qrVisible: false
     property string qrSource: ""
     property string qrState: ""
@@ -433,6 +434,18 @@ Window {
                     onMoved: (v) => cc.act("pactl set-sink-mute @DEFAULT_SINK@ 0; pactl set-sink-volume @DEFAULT_SINK@ " + Math.round(v) + "%")
                 }
             }
+            // Sonido: volumen de cada app (como el Mezclador de volumen de Windows). La app activa va arriba y
+            // resaltada; clic en su icono = silenciar. Ver Mezclador.qml.
+            Sep { visible: cc.view === "sonido" }
+            Header { visible: cc.view === "sonido"; text: "Aplicaciones" }
+            Txt2 {
+                visible: cc.view === "sonido" && (!cc.mixer || cc.mixer.groups.length === 0)
+                text: "Ninguna app está reproduciendo sonido"
+            }
+            Repeater {
+                model: cc.view === "sonido" && cc.mixer ? cc.mixer.groups : []
+                AppVolumeRow { required property var modelData; g: modelData }
+            }
             Sep { visible: cc.view !== "bt" || cc.dispositivos.length > 0 }
             Header { visible: cc.view === "wifi" && cc.redes.some(r => r[0] === "1"); text: "Red preferida" }
             Header { visible: cc.view === "bt" && cc.dispositivos.length > 0; text: "Dispositivos" }
@@ -495,14 +508,15 @@ Window {
                 }
             }
             Repeater {
-                model: cc.view === "sonido" ? cc.salidas : []
+                // (las del mezclador: el JSON de pactl deja en «(null)» los nombres con tildes)
+                model: cc.view === "sonido" ? (cc.mixer && cc.mixer.sinks.length ? cc.mixer.sinks : cc.salidas) : []
                 ListRow {
                     required property var modelData
-                    on: modelData.name === cc.st.sink_name
+                    on: modelData.name === (cc.mixer && cc.mixer.defaultSink ? cc.mixer.defaultSink : cc.st.sink_name)
                     icon: /hdmi|displayport/i.test(modelData.name) ? "video-display-symbolic"
-                        : /headphone|headset|usb/i.test(modelData.description + modelData.name) ? "audio-headphones-symbolic" : "audio-speakers-symbolic"
+                        : /headphone|headset|usb|aud[ií]fono/i.test((modelData.description || "") + (modelData.title || "") + modelData.name) ? "audio-headphones-symbolic" : "audio-speakers-symbolic"
                     // PipeWire deja la descripción en "(null)": el nombre útil está en node.nick
-                    title: cc.sinkName(modelData)
+                    title: modelData.title || cc.sinkName(modelData)
                     onClicked: cc.act("pactl set-default-sink '" + modelData.name + "'")
                 }
             }
@@ -958,6 +972,54 @@ Window {
         }
         HoverHandler { id: lrHover }
         MouseArea { anchors.fill: parent; onClicked: lr.clicked() }
+    }
+    // fila del mezclador: icono de la app (clic = silenciar), nombre, barra y porcentaje
+    component AppVolumeRow: Item {
+        id: av
+        property var g: ({})
+        width: parent ? parent.width : 0
+        height: 44
+        Rectangle {
+            visible: av.g.active === true
+            anchors.fill: parent; anchors.leftMargin: 5; anchors.rightMargin: 5
+            radius: 8
+            color: Qt.rgba(cc.accent.r, cc.accent.g, cc.accent.b, cc.dark ? 0.28 : 0.16)
+        }
+        Item {
+            id: avIcon
+            x: 14; anchors.verticalCenter: parent.verticalCenter
+            width: 26; height: 26
+            Kirigami.Icon {
+                anchors.fill: parent
+                source: av.g.icon || ""; fallback: "application-x-executable"
+                opacity: av.g.mute ? 0.4 : 1
+            }
+            Rectangle {   // tachado rojo cuando está silenciada
+                visible: av.g.mute === true
+                anchors.centerIn: parent
+                width: 32; height: 2.5; radius: 1.25; rotation: -45
+                color: "#FF453A"
+            }
+            MouseArea { anchors.fill: parent; anchors.margins: -4; onClicked: cc.mixer.toggleMute(av.g) }
+        }
+        T {
+            x: 48; y: 4
+            width: parent.width - 48 - 14 - 34
+            text: av.g.title || ""
+            font.pixelSize: 12; font.weight: av.g.active ? Font.DemiBold : Font.Normal
+        }
+        T {
+            anchors.right: parent.right; anchors.rightMargin: 14; y: 4
+            text: av.g.mute ? "—" : (av.g.vol || 0) + " %"
+            color: cc.fg2; font.pixelSize: 11
+        }
+        CCSlider {
+            x: 48; y: 21
+            width: parent.width - 48 - 14
+            height: 16
+            value: av.g.mute ? 0 : (av.g.vol || 0)
+            onMoved: (v) => cc.mixer.setVol(av.g, v)
+        }
     }
     // control segmentado (como el de macOS): la opción elegida en una pastilla clara
     component Seg: Rectangle {

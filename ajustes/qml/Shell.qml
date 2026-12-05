@@ -7,7 +7,10 @@ QtObject {
     property var dock: Dock { visible: true }
     property var launchpad: Launchpad {}
     property var spotlight: Spotlight {}
-    property var controlCenter: ControlCenter { onAgarreRequested: agarre.open2() }
+    property var controlCenter: ControlCenter { mixer: shell.mezclador; onAgarreRequested: agarre.open2() }
+    // volumen por app: lista compartida por el Centro de Control y el atajo Super + teclas de volumen
+    property var mezclador: Mezclador {}
+    property var volumenOsd: VolumenOsd {}
     property var agarre: Agarre {}
     property var portapapeles: Portapapeles {}
     // Las peticiones que llegan mientras las ventanas aún se crean (arranque por D-Bus) se aplazan
@@ -32,6 +35,11 @@ QtObject {
             controlCenter.open(v)
         }
         function onControlCenterRequested() { later(() => { place(controlCenter); controlCenter.toggle() }) }
+        function onAppVolumeRequested(delta) {
+            const g = mezclador.adjustActive(delta)
+            volumenOsd.show2(g, mezclador.activeName)
+        }
+        function onSyncBarsRequested() { shell.syncBars() }
         function onSearchRequested(text) { later(() => { place(spotlight); spotlight.search(text) }) }
     }
     property var dockOverLaunchpad: Binding { target: dock; property: "overLaunchpad"; value: launchpad.shown }
@@ -60,6 +68,11 @@ QtObject {
             Sys.runAsync("vitrum-primaria", "kscreen-doctor", ["-j"])
         }
     }
+    // Barras de menús de las pantallas secundarias (vitrum-barras): al iniciar y cada vez que cambian las
+    // pantallas o la principal (con margen para que Plasma ya haya colocado sus paneles)
+    function syncBars() { barsTimer.restart() }
+    property var barsTimer: Timer { interval: 3000; onTriggered: Sys.runAsync("vitrum-barras", Sys.home() + "/.local/bin/vitrum-barras") }
+    property var barsStart: Timer { interval: 8000; running: true; onTriggered: Sys.runAsync("vitrum-barras", Sys.home() + "/.local/bin/vitrum-barras") }
     property var primaryWatch: Connections {
         target: Sys
         function onFinished(tag, code, out) {
@@ -68,6 +81,7 @@ QtObject {
                 const o = JSON.parse(out).outputs.filter(x => x.enabled).sort((a, b) => a.priority - b.priority)[0]
                 const s = o ? Qt.application.screens.find(x => x.name === o.name) : null
                 if (s && (!primary || primary.name !== s.name || remapPending)) {
+                    if (primary) shell.syncBars()
                     primary = s
                     dock.moveTo(s, remapPending)
                     syncDocks(remapPending)

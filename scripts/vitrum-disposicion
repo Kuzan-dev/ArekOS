@@ -83,6 +83,10 @@ def next_id(text):
     return (max(ids) if ids else 1) + 1
 
 
+# copias de la barra en otras pantallas (vitrum-barras): fuera, para trabajar solo con la principal;
+# vitrum-shell las rehace al arrancar
+import subprocess as _sp
+_sp.run([f"{HOME}/.local/bin/vitrum-barras", "--quitar-archivo"], stderr=_sp.DEVNULL)
 rc = load(RC)
 panels = find_panels(rc)
 appmenu_panels = find(rc, "org.kde.plasma.appmenu")
@@ -285,6 +289,8 @@ sc = set_key(sc, "[services][org.vitrum.spotlight-atajo.desktop]", "_launch", r"
 sc = set_key(sc, "[plasmashell]", "activate application launcher", "Alt+F1,Meta\tAlt+F1,Activar el lanzador de aplicaciones")
 sc = set_key(sc, "[services][org.vitrum.launchpad.desktop]", "_launch", "Meta")
 sc = set_key(sc, "[services][org.vitrum.vistarapida.desktop]", "_launch", "Meta+Y")
+sc = set_key(sc, "[services][org.vitrum.volumen-subir.desktop]", "_launch", r"Meta+Volume Up\tMeta+Shift+PgUp")
+sc = set_key(sc, "[services][org.vitrum.volumen-bajar.desktop]", "_launch", r"Meta+Volume Down\tMeta+Shift+PgDown")
 with open(SC, "w", encoding="utf-8") as f:
     f.write(sc)
 

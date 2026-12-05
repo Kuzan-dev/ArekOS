@@ -1,0 +1,172 @@
+#!/usr/bin/env python3
+"""vitrum-mezclador: volumen por aplicación (Centro de Control, Super+volumen y Ajustes › Sonido).
+
+  vitrum-mezclador lista            → JSON {streams:[…], sinks:[…], default:"…"}
+  vitrum-mezclador vol IDS PCT      → volumen absoluto de esos flujos (IDS = 12,13,…)
+  vitrum-mezclador mute IDS 0|1
+  vitrum-mezclador mover IDS SINK   → salida distinta para la app (WirePlumber la recuerda)
+  vitrum-mezclador seguir IDS       → la app vuelve a usar la salida del sistema
+
+Cada flujo trae lo necesario para juntarlo con su ventana en QML (TasksModel):
+  appId  → id de Flatpak (el pid de un Flatpak es el de su espacio de nombres, no sirve)
+  pids   → el proceso y sus padres con el MISMO ejecutable (Electron, Firefox y Chromium
+           reproducen desde procesos hijos); nunca se sube a un lanzador (steam, bash…)
+"""
+import json, os, re, subprocess, sys
+
+ENV = dict(os.environ, LC_ALL="C")   # pactl en otro idioma rompe el JSON ("Invalid non-ASCII character")
+
+
+def pactl(*args):
+    return subprocess.run(["pactl", *args], capture_output=True, text=True, env=ENV, timeout=4).stdout
+
+
+def exe(pid):
+    try:
+        return os.readlink(f"/proc/{pid}/exe")
+    except OSError:
+        return None
+
+
+def ppid(pid):
+    try:
+        with open(f"/proc/{pid}/stat") as f:
+            return int(f.read().rsplit(")", 1)[1].split()[1])
+    except (OSError, ValueError, IndexError):
+        return 0
+
+
+def family(pid):
+    out, e = [pid], exe(pid)
+    if not e:
+        return out
+    p = ppid(pid)
+    while p > 1 and exe(p) == e and len(out) < 8:
+        out.append(p)
+        p = ppid(p)
+    return out
+
+
+def parse(kind):
+    """«pactl list <kind>» en texto (el modo JSON de pactl convierte en (null) todo texto con tildes)."""
+    out, cur, in_props = [], None, False
+    for line in pactl("list", kind).splitlines():
+        if line and not line.startswith(("\t", " ")):
+            m = re.match(r".* #(\d+)$", line)
+            cur = {"index": int(m.group(1)), "props": {}} if m else None
+            if cur is not None:
+                out.append(cur)
+            in_props = False
+            continue
+        if cur is None:
+            continue
+        if line.startswith("\t\t") and in_props:
+            m = re.match(r"\t\t([\w.\-]+) = \"(.*)\"$", line)
+            if m and m.group(1) not in cur["props"]:     # (las de la app, antes que las repetidas del cliente)
+                cur["props"][m.group(1)] = m.group(2).replace('\\"', '"')
+            continue
+        m = re.match(r"\t([^:\t]+): ?(.*)$", line)
+        if m:
+            key = m.group(1).strip()
+            in_props = key == "Properties"
+            cur[key] = m.group(2).strip()
+    return out
+
+
+def pct(volume_line):
+    vals = [int(x) for x in re.findall(r"(\d+)%", volume_line or "")]
+    return max(vals) if vals else 0
+
+
+def pinned():
+    """object.id de los flujos con una salida fijada (metadato target.object/target.node de WirePlumber)."""
+    try:
+        out = subprocess.run(["pw-metadata", "-n", "default"], capture_output=True, text=True, timeout=2).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return set()
+    ids = set()
+    for line in out.splitlines():
+        m = re.match(r"update: id:(\d+) key:'target\.(object|node)' value:'([^']*)'", line)
+        if m and m.group(3) not in ("", "-1"):
+            ids.add(m.group(1))
+    return ids
+
+
+def lista():
+    inputs, sinks = parse("sink-inputs"), parse("sinks")
+    clients = {c["index"]: c["props"] for c in parse("clients")}
+    default = pactl("get-default-sink").strip()
+    fixed = pinned()
+    streams = []
+    for i in inputs:
+        p = dict(i["props"])
+        # las apps que usan PipeWire directamente (SDL, juegos) llevan el pid en su cliente, no en el flujo
+        c = clients.get(int(i.get("Client", "-1") or -1) if str(i.get("Client", "")).isdigit() else -1, {})
+        for k in ("application.process.id", "application.process.binary", "pipewire.access.portal.app_id", "application.name"):
+            if not p.get(k) and c.get(k):
+                p[k] = c[k]
+        # medidores de nivel (pavucontrol, plasma-pa) y sonidos de eventos no son apps
+        if p.get("media.role") == "event" or p.get("stream.monitor") == "true" or "peak detect" in p.get("media.name", "").lower():
+            continue
+        app_id = p.get("pipewire.access.portal.app_id", "")
+        pid = int(p.get("application.process.id", "0") or 0)
+        streams.append({
+            "id": i["index"],
+            "node": p.get("object.id", ""),
+            "appId": app_id,
+            "pids": [] if app_id or not pid else family(pid),
+            "name": p.get("application.name") or p.get("node.name") or p.get("application.process.binary") or "App",
+            "binary": p.get("application.process.binary", ""),
+            "icon": p.get("application.icon_name") or app_id or p.get("application.process.binary", ""),
+            "vol": pct(i.get("Volume")),
+            "mute": i.get("Mute") == "yes",
+            "corked": i.get("Corked") == "yes",
+            "sink": int(i.get("Sink", "-1")) if str(i.get("Sink", "")).isdigit() else -1,
+            "pinned": p.get("object.id", "") in fixed,
+        })
+    out_sinks = []
+    for sk in sinks:
+        p = sk["props"]
+        d = sk.get("Description", "")
+        d = "" if d in ("", "(null)") else d
+        out_sinks.append({"index": sk["index"], "name": sk.get("Name", ""),
+                          "title": p.get("node.nick") or d or p.get("device.description") or sk.get("Name", "")})
+    return {"streams": streams, "sinks": out_sinks, "default": default}
+
+
+def main(a):
+    cmd = a[0] if a else "lista"
+    if cmd == "lista":
+        print(json.dumps(lista(), ensure_ascii=False))
+        return
+    ids = [x for x in (a[1] if len(a) > 1 else "").split(",") if x.isdigit()]
+    if not ids:
+        sys.exit(2)
+    if cmd == "vol":
+        v = max(0, min(150, int(float(a[2]))))
+        for x in ids:
+            pactl("set-sink-input-volume", x, f"{v}%")
+            if v > 0:
+                pactl("set-sink-input-mute", x, "0")
+    elif cmd == "mute":
+        for x in ids:
+            pactl("set-sink-input-mute", x, "1" if a[2] in ("1", "true") else "0")
+    elif cmd == "mover":
+        for x in ids:
+            pactl("move-sink-input", x, a[2])
+    elif cmd == "seguir":
+        # sin el metadato de destino, WirePlumber la devuelve a la salida predeterminada (y lo recuerda);
+        # el metadato va por object.id del nodo, que no es el índice de pactl
+        nodes = {str(i["index"]): i["props"].get("object.id", "") for i in parse("sink-inputs")}
+        for x in ids:
+            pactl("move-sink-input", x, "@DEFAULT_SINK@")
+            n = nodes.get(x)
+            for k in ("target.object", "target.node"):
+                if n:
+                    subprocess.run(["pw-metadata", "-n", "default", "-d", n, k], capture_output=True, timeout=2)
+    else:
+        sys.exit(2)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

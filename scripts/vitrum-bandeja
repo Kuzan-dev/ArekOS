@@ -16,6 +16,9 @@ def stop_start(fn):
     else:
         subprocess.run(["kquitapp6", "plasmashell"], stderr=subprocess.DEVNULL)
         time.sleep(1)
+    # copias de la barra en otras pantallas (vitrum-barras): fuera antes de editar, así esto solo toca la
+    # barra principal; se rehacen iguales cuando Plasma vuelve
+    subprocess.run([f"{HOME}/.local/bin/vitrum-barras", "--quitar-archivo"], stderr=subprocess.DEVNULL)
     fn()
     if sysd:
         subprocess.run(["systemctl", "--user", "start", "plasma-plasmashell.service"])
@@ -54,6 +57,8 @@ def apply():
 
 clip_changed = False
 stop_start(apply)
+subprocess.Popen(["bash", "-c", f"sleep 6; exec {HOME}/.local/bin/vitrum-barras"], stdout=subprocess.DEVNULL,
+                 stderr=subprocess.DEVNULL, start_new_session=True)
 # El shell de Vitrum carga Klipper solo si la bandeja no tiene el widget Portapapeles (Portapapeles.qml)
 if clip_changed:
     subprocess.run(["systemctl", "--user", "try-restart", "vitrum-shell.service"])

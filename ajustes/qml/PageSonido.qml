@@ -72,7 +72,9 @@ Page {
         Repeater {
             model: p.sinks
             RowItem {
-                title: (modelData.properties && modelData.properties["node.nick"]) || (modelData.description !== "(null)" ? modelData.description : modelData.name)
+                // (el nombre del mezclador: el JSON de pactl deja en «(null)» los que llevan tildes)
+                readonly property var mxSink: mx.sinks.find(x => x.name === modelData.name)
+                title: (mxSink && mxSink.title) || (modelData.properties && modelData.properties["node.nick"]) || (modelData.description !== "(null)" ? modelData.description : modelData.name)
                 subtitle: modelData.name === p.defSink ? "En uso" : ""
                 tileIcon: "audio-speakers-symbolic"
                 tileColor: modelData.name === p.defSink ? Theme.tile.pink : Theme.tile.grey
@@ -81,6 +83,40 @@ Page {
             }
         }
     }
+    // Volumen y salida de cada app (fase 2 del mezclador): p. ej. Discord en los audífonos y el juego en los
+    // altavoces. WirePlumber recuerda la salida elegida para la próxima vez que se abra la app.
+    Mezclador { id: mx }
+    SectionHeader { text: "Aplicaciones" }
+    Card {
+        RowItem {
+            visible: mx.groups.length === 0
+            title: "Ninguna app está reproduciendo sonido"
+            dimmed: true
+        }
+        Repeater {
+            model: mx.groups
+            RowItem {
+                required property var modelData
+                appIcon: modelData.icon
+                title: modelData.title
+                subtitle: modelData.mute ? "Silenciada" : modelData.vol + " %"
+                MacSlider {
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 130; from: 0; to: 100; value: modelData.mute ? 0 : modelData.vol
+                    onMoved: (v) => mx.setVol(modelData, v)
+                }
+                MacPopup {
+                    anchors.verticalCenter: parent.verticalCenter
+                    // primera opción: seguir la salida del sistema; luego cada salida concreta
+                    readonly property var opts: [""].concat(mx.sinks.map(s => s.name))
+                    model: ["Igual que el sistema"].concat(mx.sinks.map(s => s.title))
+                    currentIndex: modelData.pinned ? Math.max(0, mx.sinks.findIndex(s => s.index === modelData.sink) + 1) : 0
+                    onActivated: (i) => i === 0 ? mx.followDefault(modelData) : mx.moveTo(modelData, opts[i])
+                }
+            }
+        }
+    }
+    Note { text: "También desde el Centro de Control (Sonido) y con Super + teclas de volumen para la app que estés usando." }
     SectionHeader { text: "Entrada" }
     Card {
         RowItem {
@@ -103,7 +139,7 @@ Page {
     KdeOptions {
         page: p
         items: [
-            { t: "Audio", s: "Volumen por app, perfiles y dispositivos", k: "kcm_pulseaudio", icon: "audio-volume-high-symbolic" },
+            { t: "Audio", s: "Perfiles y dispositivos", k: "kcm_pulseaudio", icon: "audio-volume-high-symbolic" },
             { t: "Sonidos del sistema", s: "Tema de sonidos de las alertas", k: "kcm_soundtheme", icon: "preferences-desktop-sound-symbolic" }
         ]
     }

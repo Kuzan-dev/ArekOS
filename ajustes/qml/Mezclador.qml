@@ -4,6 +4,7 @@ import org.kde.taskmanager as TaskManager
 // Volumen por aplicación (como el Mezclador de volumen de Windows). Lo usan el Centro de Control, el atajo
 // Super + teclas de volumen (aviso VolumenOsd) y Ajustes › Sonido (salida distinta por app).
 // Los flujos de audio llegan de vitrum-mezclador (PipeWire vía pactl) y se actualizan con «pactl subscribe»;
+// («pactl subscribe» va con LC_ALL=C: en español escribe «Evento «nuevo» en entrada…» y no se reconocería)
 // se agrupan por app y se juntan con su ventana (nombre, icono y si es la activa):
 //   · Flatpak: por su id (el pid que da un Flatpak es el de su sandbox, no el real)
 //   · resto: por el pid del proceso o de sus padres con el mismo ejecutable (Electron, Firefox…)
@@ -137,6 +138,6 @@ QtObject {
 
     property Timer starter: Timer {
         interval: 50; running: true
-        onTriggered: { mx.refresh(); Sys.watchLines("mezclador-sub", "pactl", ["subscribe"]) }
+        onTriggered: { mx.refresh(); Sys.watchLines("mezclador-sub", "env", ["LC_ALL=C", "pactl", "subscribe"]) }
     }
 }

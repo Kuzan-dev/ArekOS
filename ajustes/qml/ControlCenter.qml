@@ -142,6 +142,7 @@ Window {
         if (view === "wifi") Sys.runAsync("cc-wifi", bin + "vitrum-cc-detalle", ["wifi"])
         if (view === "bt") Sys.runAsync("cc-bt", bin + "vitrum-cc-detalle", ["bt"])
         if (view === "sonido") Sys.runAsync("cc-sonido", "pactl", ["-f", "json", "list", "sinks"])
+        if (view === "sonido" && cc.mixer) cc.mixer.refresh()
     }
     function sinkName(sk) {
         const p = sk.properties || {}

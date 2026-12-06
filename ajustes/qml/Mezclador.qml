@@ -16,6 +16,11 @@ QtObject {
     property var sinks: []
     property string defaultSink: ""
     property var groups: []            // [{key, title, icon, active, vol, mute, ids:[…], sink}]
+    // claves de los grupos en orden: es lo que usan los Repeater como modelo. Solo cambia cuando entra,
+    // sale o se reordena una app; si el modelo fuera «groups» (que cambia con cada cambio de volumen)
+    // el Repeater rehace las filas y la barra que se está arrastrando desaparece bajo el ratón.
+    property var keys: []
+    function group(k) { return groups.find(g => g.key === k) || null }
     readonly property var activeGroup: groups.find(g => g.active) || null
     // nombre de la app activa aunque no esté sonando (el aviso del atajo lo dice)
     property string activeName: ""
@@ -106,11 +111,23 @@ QtObject {
         }
         order.sort((a, b) => (b.active - a.active) || (b.playing - a.playing) || a.title.localeCompare(b.title))
         groups = order
+        const nk = order.map(g => g.key)
+        if (nk.join("\n") !== keys.join("\n")) keys = nk
     }
 
+    // al arrastrar llegan muchos valores seguidos: se aplica el último cada 60 ms como mucho
+    property var pendingVol: ({})
+    property Timer volTimer: Timer {
+        interval: 60
+        onTriggered: {
+            const p = mx.pendingVol; mx.pendingVol = {}
+            for (const ids in p) Sys.runAsync("mezclador-act", mx.bin + "vitrum-mezclador", ["vol", ids, String(p[ids])])
+        }
+    }
     function setVol(g, v) {
         v = Math.max(0, Math.min(100, Math.round(v)))
-        Sys.runAsync("mezclador-act", bin + "vitrum-mezclador", ["vol", g.ids.join(","), String(v)])
+        pendingVol[g.ids.join(",")] = v
+        if (!volTimer.running) volTimer.start()
         patch(g.key, { vol: v, mute: false })
     }
     function toggleMute(g) {

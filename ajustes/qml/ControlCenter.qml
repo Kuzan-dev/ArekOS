@@ -444,8 +444,8 @@ Window {
                 text: "Ninguna app está reproduciendo sonido"
             }
             Repeater {
-                model: cc.view === "sonido" && cc.mixer ? cc.mixer.groups : []
-                AppVolumeRow { required property var modelData; g: modelData }
+                model: cc.view === "sonido" && cc.mixer ? cc.mixer.keys : []
+                AppVolumeRow { required property var modelData; g: cc.mixer.group(modelData) || ({}) }
             }
             Sep { visible: cc.view !== "bt" || cc.dispositivos.length > 0 }
             Header { visible: cc.view === "wifi" && cc.redes.some(r => r[0] === "1"); text: "Red preferida" }

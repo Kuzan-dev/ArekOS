@@ -94,24 +94,25 @@ Page {
             dimmed: true
         }
         Repeater {
-            model: mx.groups
+            model: mx.keys
             RowItem {
-                required property var modelData
-                appIcon: modelData.icon
-                title: modelData.title
-                subtitle: modelData.mute ? "Silenciada" : modelData.vol + " %"
+                required property string modelData
+                readonly property var g: mx.group(modelData) || ({ key: modelData, ids: [], vol: 0, mute: false })
+                appIcon: g.icon
+                title: g.title
+                subtitle: g.mute ? "Silenciada" : g.vol + " %"
                 MacSlider {
                     anchors.verticalCenter: parent.verticalCenter
-                    width: 130; from: 0; to: 100; value: modelData.mute ? 0 : modelData.vol
-                    onMoved: (v) => mx.setVol(modelData, v)
+                    width: 130; from: 0; to: 100; value: g.mute ? 0 : g.vol
+                    onMoved: (v) => mx.setVol(g, v)
                 }
                 MacPopup {
                     anchors.verticalCenter: parent.verticalCenter
                     // primera opción: seguir la salida del sistema; luego cada salida concreta
                     readonly property var opts: [""].concat(mx.sinks.map(s => s.name))
                     model: ["Igual que el sistema"].concat(mx.sinks.map(s => s.title))
-                    currentIndex: modelData.pinned ? Math.max(0, mx.sinks.findIndex(s => s.index === modelData.sink) + 1) : 0
-                    onActivated: (i) => i === 0 ? mx.followDefault(modelData) : mx.moveTo(modelData, opts[i])
+                    currentIndex: g.pinned ? Math.max(0, mx.sinks.findIndex(s => s.index === g.sink) + 1) : 0
+                    onActivated: (i) => i === 0 ? mx.followDefault(g) : mx.moveTo(g, opts[i])
                 }
             }
         }

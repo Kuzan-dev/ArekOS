@@ -1,0 +1,179 @@
+#!/usr/bin/python3
+"""Pantalla compartida: qué apps están recibiendo la imagen de tu pantalla (Vesktop, Meet en el navegador, OBS…)
+y de dónde sale. Todas piden la imagen a KWin por el portal; KWin la manda por PipeWire en un flujo llamado
+«kwin-screencast-<pantalla>» o «kwin-screencast-<app de la ventana>», y la app que la recibe se conecta a él.
+Imprime una línea JSON.
+  vitrum-compartir [estado]     {"shares": [{id, app, icon, kind: screen|window|region, what, audio, since}]}
+  vitrum-compartir parar <id>   deja de compartir: «Finalizar» del portal (la app se entera), si no se corta el flujo
+Lo que usa el propio escritorio (miniaturas del dock y de Plasma, el diálogo del portal) no cuenta."""
+import configparser, glob, json, os, re, subprocess, sys, time
+
+RT = os.environ.get("XDG_RUNTIME_DIR") or "/tmp"
+TIMES = os.path.join(RT, "vitrum-compartir.json")      # cuándo empezó cada flujo (id → ms)
+CACHE = os.path.join(RT, "vitrum-compartir.cache")     # el último estado (la barra y el escritorio preguntan a la vez)
+OWN = {"kwin_wayland", "plasmashell", "vitrum-ajustes", "xdg-desktop-portal-kde", "xdg-desktop-portal", "krunner",
+       "plasma-systemmonitor", "kwin_x11", "pw-dump"}
+BROWSERS = {"zen": "Zen", "zen-bin": "Zen", "firefox": "Firefox", "firefox-bin": "Firefox", "chrome": "Google Chrome",
+            "google-chrome": "Google Chrome", "chromium": "Chromium", "chromium-browser": "Chromium", "brave": "Brave",
+            "msedge": "Microsoft Edge", "vivaldi-bin": "Vivaldi", "opera": "Opera"}
+
+def sh(args, timeout=4):
+    try: return subprocess.run(args, capture_output=True, text=True, timeout=timeout).stdout
+    except Exception: return ""
+
+# ---- nombres e iconos de las apps (sus .desktop)
+_desk = None
+def desktops():
+    global _desk
+    if _desk is None:
+        _desk = {}
+        dirs = [os.path.expanduser("~/.local/share/applications"), "/var/lib/flatpak/exports/share/applications",
+                os.path.expanduser("~/.local/share/flatpak/exports/share/applications"), "/usr/share/applications"]
+        for d in dirs:
+            for f in glob.glob(d + "/*.desktop"):
+                k = os.path.basename(f)[:-8]
+                if k in _desk: continue
+                c = configparser.ConfigParser(interpolation=None, strict=False)
+                try: c.read(f, encoding="utf-8")
+                except Exception: continue
+                if not c.has_section("Desktop Entry"): continue
+                e = c["Desktop Entry"]
+                name = e.get("Name[es]") or e.get("Name") or k
+                _desk[k] = {"name": name, "icon": e.get("Icon", ""), "exec": e.get("Exec", ""),
+                            "wm": e.get("StartupWMClass", "")}
+    return _desk
+
+def app_of(key):
+    """El .desktop de una app por su id (org.kde.dolphin), su ejecutable (vesktop) o su clase de ventana"""
+    if not key: return None
+    d = desktops(); k = key.lower()
+    if key in d: return d[key]
+    for n, e in d.items():
+        if n.lower() == k or n.lower().endswith("." + k): return e
+    for n, e in d.items():
+        if e["wm"].lower() == k: return e
+    for n, e in d.items():
+        ex = e["exec"].split()
+        if ex and os.path.basename(ex[0]).lower() == k: return e
+    return None
+
+def screen_names():
+    """Nombre comercial de cada pantalla (EDID), como en Ajustes › Pantallas"""
+    r = {}
+    for d in sorted(glob.glob("/sys/class/drm/card*-*")):
+        try: e = open(d + "/edid", "rb").read()
+        except Exception: continue
+        n = ""
+        for i in range(54, 126, 18):
+            if len(e) > i + 5 and e[i:i + 3] == b"\0\0\0" and e[i + 3] == 0xFC:
+                n = e[i + 5:i + 18].split(b"\n")[0].decode(errors="ignore").strip()
+        if e: r[d.split("-", 1)[1]] = n
+    return r
+
+def state():
+    try: objs = json.loads(sh(["pw-dump"]) or "[]")
+    except Exception: objs = []
+    nodes, clients, links = {}, {}, []
+    for o in objs:
+        t = o.get("type", "").split(":")[-1]; i = o.get("info") or {}; p = i.get("props") or {}
+        if t == "Node": nodes[o["id"]] = p
+        elif t == "Client": clients[o["id"]] = p
+        elif t == "Link": links.append((i.get("output-node-id"), i.get("input-node-id")))
+    feeds = {}   # flujo de KWin → nodos que lo reciben
+    for nid, p in nodes.items():
+        if p.get("media.class") == "Stream/Input/Video" and isinstance(p.get("node.target"), int):
+            feeds.setdefault(p["node.target"], set()).add(nid)
+    for a, b in links:
+        if a in nodes and b in nodes and nodes[b].get("media.class") == "Stream/Input/Video": feeds.setdefault(a, set()).add(b)
+    outs = None
+    shares = []
+    for nid, p in nodes.items():
+        name = p.get("media.name", "")
+        if p.get("media.class") != "Stream/Output/Video" or not name.startswith("kwin-screencast-"): continue
+        src = name[len("kwin-screencast-"):]
+        for rx in feeds.get(nid, ()):
+            c = clients.get(nodes[rx].get("client.id"), {})
+            binary = os.path.basename(c.get("application.process.binary", "") or c.get("application.name", ""))
+            if binary in OWN or not binary: continue
+            appid = c.get("pipewire.access.portal.app_id", "") or ""
+            e = app_of(appid) or app_of(binary) or app_of(c.get("application.name", ""))
+            app = BROWSERS.get(binary.lower()) or (e["name"] if e else c.get("application.name", binary))
+            icon = e["icon"] if e else (binary.lower())
+            if outs is None:
+                outs = {o["name"]: o for o in (json.loads(sh(["kscreen-doctor", "-j"]) or '{"outputs":[]}').get("outputs") or [])}
+                names = screen_names()
+            if src in outs:
+                kind, what = "screen", names.get(src) or src
+            elif src.lower().startswith(("region", "virtual")):
+                kind, what = "region", "Una parte de la pantalla"
+            else:
+                w = app_of(src)
+                kind, what = "window", (w["name"] if w else src)
+            pid = c.get("pipewire.sec.pid")
+            audio = any(np.get("media.class") == "Stream/Input/Audio" and clients.get(np.get("client.id"), {}).get("pipewire.sec.pid") == pid
+                        and not str(nodes.get(np.get("node.target"), {}).get("media.class", "")).startswith("Audio/Source")
+                        for np in nodes.values()) or any("venmic" in str(np.get("node.name", "")).lower() for np in nodes.values())
+            shares.append({"id": str(p.get("object.serial", nid)), "node": nid, "app": app, "icon": icon, "kind": kind,
+                           "what": what, "src": src, "audio": bool(audio), "binary": binary})
+    # cuándo empezó cada uno
+    try: times = json.load(open(TIMES))
+    except Exception: times = {}
+    now = int(time.time() * 1000)
+    times = {s["id"]: times.get(s["id"], now) for s in shares}
+    for s in shares: s["since"] = times[s["id"]]
+    try: json.dump(times, open(TIMES, "w"))
+    except Exception: pass
+    return {"shares": shares}
+
+def cached():
+    try:
+        if time.time() - os.path.getmtime(CACHE) < 1.2: return json.load(open(CACHE))
+    except Exception: pass
+    st = state()
+    try:
+        with open(CACHE + ".tmp", "w") as f: json.dump(st, f)
+        os.replace(CACHE + ".tmp", CACHE)
+    except Exception: pass
+    return st
+
+def sni_items():
+    """Los iconos del portal de KDE «Compartiendo la pantalla» (uno por sesión) con su texto"""
+    out = sh(["busctl", "--user", "--json=short", "get-property", "org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher",
+              "org.kde.StatusNotifierWatcher", "RegisteredStatusNotifierItems"])
+    try: items = json.loads(out)["data"]
+    except Exception: return []
+    r = []
+    for it in items:
+        svc, _, path = it.partition("/"); path = "/" + path
+        def prop(n):
+            try: return json.loads(sh(["busctl", "--user", "--json=short", "get-property", svc, path, "org.kde.StatusNotifierItem", n]))["data"]
+            except Exception: return None
+        if prop("Id") != "xdg-desktop-portal-kde": continue
+        tip = prop("ToolTip") or []
+        r.append({"svc": svc, "menu": prop("Menu") or "/MenuBar", "text": " ".join(str(x) for x in tip if isinstance(x, str))})
+    return r
+
+def stop(sid):
+    st = state()
+    s = next((x for x in st["shares"] if x["id"] == sid), None)
+    if not s: return {"ok": True}
+    items = sni_items()
+    pick = [i for i in items if s["app"].lower() in i["text"].lower() or s["binary"].lower() in i["text"].lower()]
+    if not pick and len(items) == 1 and len(st["shares"]) == 1: pick = items
+    for i in pick[:1]:
+        lay = sh(["busctl", "--user", "--json=short", "call", i["svc"], i["menu"], "com.canonical.dbusmenu", "GetLayout", "iias", "0", "-1", "0"])
+        ids = [int(m) for m in re.findall(r'\[(\d+),\{[^\[]*?"label":\{"type":"s","data":"(?:Finalizar|End|Stop|Detener)"', lay)]
+        mid = ids[0] if ids else 1
+        sh(["busctl", "--user", "call", i["svc"], i["menu"], "com.canonical.dbusmenu", "Event", "isvu", str(mid), "clicked", "s", "", "0"])
+        time.sleep(0.6)
+        if not any(x["id"] == sid for x in state()["shares"]): return {"ok": True, "how": "portal"}
+    sh(["pw-cli", "destroy", str(s["node"])])   # (sin el portal: se corta el flujo; la app puede quedarse con la imagen congelada)
+    return {"ok": True, "how": "pipewire"}
+
+a = sys.argv[1:] or ["estado"]
+if a[0] == "parar" and len(a) > 1:
+    print(json.dumps(stop(a[1])))
+    try: os.remove(CACHE)
+    except Exception: pass
+else:
+    print(json.dumps(cached(), ensure_ascii=False))

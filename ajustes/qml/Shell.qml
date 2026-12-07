@@ -13,6 +13,7 @@ QtObject {
     property var volumenOsd: VolumenOsd {}
     property var agarre: Agarre {}
     property var portapapeles: Portapapeles {}
+    property var compartirAviso: CompartirAviso { onStopRequested: (id) => Sys.runAsync("compartir-parar", Sys.home() + "/.local/bin/vitrum-compartir", ["parar", id]) }
     // Las peticiones que llegan mientras las ventanas aún se crean (arranque por D-Bus) se aplazan
     property bool ready: false
     property var pending: null
@@ -179,6 +180,90 @@ QtObject {
             if (tag !== "mandos-bg") return
             try { const st = JSON.parse(out); if (st.driver) shell.mandosChanged(st) } catch (e) { console.warn("mandos: error", e) }
         }
+    }
+    // ── Pantalla compartida (vitrum-compartir): aviso al empezar y al terminar, y el borde opcional.
+    // La píldora de la barra es el plasmoide org.vitrum.compartir; su panel, la vista «compartir» del Centro de Control.
+    property var compartiendo: []
+    property bool compartirListo: false   // (la primera lectura solo cuenta lo que ya había: sin aviso)
+    property var compartirPoll: Timer {
+        interval: 2000; running: true; repeat: true
+        onTriggered: Sys.runAsync("compartir-bg", Sys.home() + "/.local/bin/vitrum-compartir")
+    }
+    function queComparte(x) { return x.kind === "screen" ? "Pantalla completa · " + x.what : x.kind === "window" ? "Una ventana · " + x.what : x.what }
+    function duracion(ms) { const t = Math.max(0, Math.floor((Date.now() - ms) / 1000)); const h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, s = t % 60
+        return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(s).padStart(2, "0") }
+    function compartirCambio(now) {
+        const prev = compartiendo, ids = now.map(x => x.id), old = prev.map(x => x.id)
+        compartiendo = now
+        if (compartirListo && Sys.readConf("vitrumrc", ["Compartir"], "Avisar", "true") === "true") {
+            const nuevo = now.find(x => old.indexOf(x.id) < 0)
+            const fin = prev.find(x => ids.indexOf(x.id) < 0)
+            if (nuevo) compartirAviso.started(nuevo, queComparte(nuevo))
+            else if (fin && now.length === 0) compartirAviso.finished(fin, duracion(fin.since))
+        }
+        syncBordes()
+    }
+    property var compartirWatch: Connections {
+        target: Sys
+        function onFinished(tag, code, out) {
+            if (tag !== "compartir-bg" || code !== 0) return
+            try {
+                const now = JSON.parse(out).shares || []
+                if (!shell.compartirListo) { shell.compartiendo = now; shell.compartirListo = true; shell.syncBordes(); return }
+                if (JSON.stringify(now.map(x => x.id)) !== JSON.stringify(shell.compartiendo.map(x => x.id))) shell.compartirCambio(now)
+                else if (now.length || Object.keys(shell.bordes).length) shell.syncBordes()   // (el borde se activó o se quitó en Ajustes)
+            } catch (e) { console.warn("compartir: error", e) }
+        }
+    }
+    // borde: una superficie por pantalla con algo compartido
+    property var bordeComp: Component { CompartirBorde {} }
+    property var bordes: ({})
+    property var ventanas: Instantiator {   // (para el marco de una ventana compartida: su sitio y si se ve)
+        model: TaskManager.TasksModel { groupMode: TaskManager.TasksModel.GroupDisabled; filterByScreen: false; filterByVirtualDesktop: false; filterByActivity: false }
+        delegate: QtObject {
+            required property var model
+            readonly property string appId: String(model.AppId || "").replace(/\.desktop$/, "")
+            readonly property rect geo: model.Geometry || Qt.rect(0, 0, 0, 0)
+            readonly property bool shownNow: model.IsMinimized !== true
+            readonly property bool active: model.IsActive === true
+            onGeoChanged: if (shell.compartiendo.length) Qt.callLater(shell.syncBordes)
+            onShownNowChanged: if (shell.compartiendo.length) Qt.callLater(shell.syncBordes)
+        }
+    }
+    function ventanaDe(appId) {
+        let best = null
+        for (let i = 0; i < ventanas.count; i++) {
+            const w = ventanas.objectAt(i)
+            if (!w || w.appId.toLowerCase() !== appId.toLowerCase() || !w.shownNow) continue
+            if (!best || w.active) best = w
+        }
+        return best
+    }
+    function syncBordes() {
+        const on = Sys.readConf("vitrumrc", ["Compartir"], "Borde", "false") === "true"
+        const want = {}
+        if (on) for (const x of compartiendo) {
+            if (x.kind === "screen") { want[x.src] = { whole: true, screen: Qt.application.screens.find(s => s.name === x.src) } }
+            else if (x.kind === "window") {
+                const w = ventanaDe(x.src)
+                if (!w) continue
+                const g = w.geo
+                const s = Qt.application.screens.find(s => g.x + g.width / 2 >= s.virtualX && g.x + g.width / 2 < s.virtualX + s.width
+                                                         && g.y + g.height / 2 >= s.virtualY && g.y + g.height / 2 < s.virtualY + s.height)
+                if (s && !want[s.name]) want[s.name] = { whole: false, screen: s, area: Qt.rect(g.x - s.virtualX, g.y - s.virtualY, g.width, g.height) }
+            }
+        }
+        const b = Object.assign({}, bordes)
+        for (const n of Object.keys(b)) if (!want[n] || !want[n].screen) { b[n].visible = false; b[n].destroy(); delete b[n] }
+        for (const n of Object.keys(want)) {
+            const w = want[n]
+            if (!w.screen) continue
+            if (!b[n]) { b[n] = bordeComp.createObject(shell); b[n].place(w.screen) }
+            b[n].whole = w.whole
+            if (!w.whole) b[n].area = w.area
+            b[n].visible = true
+        }
+        bordes = b
     }
     property var fullscreenWatch: Instantiator {
         model: TaskManager.TasksModel { groupMode: TaskManager.TasksModel.GroupDisabled; filterByScreen: false; filterByVirtualDesktop: false; filterByActivity: false }

@@ -142,6 +142,10 @@ if not find(rc, "org.vitrum.mandos", top):   # icono de los mandos (solo se ve c
     md = str(next_id(rc))
     rc = set_key(rc, f"[Containments][{top}][Applets][{md}]", "plugin", "org.vitrum.mandos")
     rc = set_key(rc, f"[Containments][{top}][Applets][{md}]", "immutability", "1")
+if not find(rc, "org.vitrum.compartir", top):   # píldora de pantalla compartida (solo se ve al compartir)
+    cp = str(next_id(rc))
+    rc = set_key(rc, f"[Containments][{top}][Applets][{cp}]", "plugin", "org.vitrum.compartir")
+    rc = set_key(rc, f"[Containments][{top}][Applets][{cp}]", "immutability", "1")
 if not find(rc, "org.vitrum.centrocontrol", top):
     cc = str(next_id(rc))
     rc = set_key(rc, f"[Containments][{top}][Applets][{cc}]", "plugin", "org.vitrum.centrocontrol")
@@ -182,6 +186,7 @@ ordered_plugins = [
     "org.vitrum.nombreapp",
     "org.kde.plasma.appmenu",
     "org.kde.plasma.panelspacer",
+    "org.vitrum.compartir",
     "org.kde.plasma.systemtray",
     "org.vitrum.mandos",
     "org.vitrum.spotlight",

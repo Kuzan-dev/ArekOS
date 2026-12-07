@@ -163,7 +163,7 @@ cp -r "$REPO_DIR/ajustes/qml" "$HOME/.local/share/vitrum-ajustes/"
 for s in vitrum-modo vitrum-plasma-set vitrum-disposicion vitrum-esquemas vitrum-klassy \
          vitrum-bandeja vitrum-brillo vitrum-raton vitrum-pantalla-cambio \
          vitrum-cc-estado vitrum-cc-detalle vitrum-bt vitrum-vista-rapida vitrum-desenfoque-construir vitrum-zen vitrum-steam vitrum-waywallen \
-         vitrum-telefono vitrum-telefono-qr.py vitrum-mandos vitrum-mezclador vitrum-barras \
+         vitrum-telefono vitrum-telefono-qr.py vitrum-mandos vitrum-mezclador vitrum-barras vitrum-compartir \
          crunchyroll crunchyroll-gamepad-bridge.py; do
     [ -f "$REPO_DIR/scripts/$s" ] || continue
     cp "$REPO_DIR/scripts/$s" "$HOME/.local/bin/$s"
@@ -186,7 +186,8 @@ for p_src_dst in "centro-control:org.vitrum.centrocontrol" \
                  "calendario:org.vitrum.calendario" \
                  "notificaciones:org.vitrum.notificaciones" \
                  "nombre-app:org.vitrum.nombreapp" \
-                 "mandos:org.vitrum.mandos"; do
+                 "mandos:org.vitrum.mandos" \
+                 "compartir:org.vitrum.compartir"; do
     src="${p_src_dst%%:*}"
     dst="${p_src_dst##*:}"
     rm -rf "$HOME/.local/share/plasma/plasmoids/$dst"

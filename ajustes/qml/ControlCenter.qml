@@ -155,6 +155,15 @@ Window {
     // en la vista de mandos el estado cambia en cuanto se conecta, se separa o se apoya un Joy-Con
     Timer { interval: 700; repeat: true; running: cc.visible && cc.view === "mandos"; onTriggered: Sys.runAsync("cc-mandos", cc.bin + "vitrum-mandos") }
     function mandosAct(args) { Sys.runAsync("cc-mandos", bin + "vitrum-mandos", args) }
+    // Pantalla compartida (vitrum-compartir): qué apps reciben la imagen, qué y desde cuándo
+    property var compartir: []
+    property double ahora: Date.now()
+    Timer { interval: 1000; repeat: true; running: cc.visible && cc.view === "compartir"; triggeredOnStart: true
+        onTriggered: { cc.ahora = Date.now(); Sys.runAsync("cc-compartir", cc.bin + "vitrum-compartir") } }
+    function duracion(ms) { const t = Math.max(0, Math.floor((ahora - ms) / 1000)); const h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, s2 = t % 60
+        return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(s2).padStart(2, "0") }
+    function queComparte(x) { return x.kind === "screen" ? "Pantalla completa · " + x.what : x.kind === "window" ? "Una ventana · " + x.what : x.what }
+    property bool silenciarAlCompartir: Sys.readConf("plasmanotifyrc", ["DoNotDisturb"], "WhenScreenSharing", "true") === "true"
     function padTitle(p) { return p.kind === "pair" ? "Joy-Con 2" : "Joy-Con 2 (" + p.kind + ")" }
     function padSub(p) {
         const b = p.joycons.filter(j => j.battery >= 0).map(j => (p.joycons.length > 1 ? j.side + " " : "") + j.battery + " %").join(" · ")
@@ -185,6 +194,10 @@ Window {
                 else if (cc.qrVisible) cc.qrState = "Código expirado"
             }
             else if (tag === "cc-mandos") { try { cc.mandos = JSON.parse(out) } catch (e) { cc.mandos = {} } }
+            else if (tag === "cc-compartir") {
+                try { cc.compartir = JSON.parse(out).shares || [] } catch (e) { cc.compartir = [] }
+                if (cc.view === "compartir" && cc.compartir.length === 0 && cc.visible) cc.close2()   // (ya no comparte nada)
+            }
         }
     }
 
@@ -416,7 +429,7 @@ Window {
             Item {
                 width: parent.width; height: 34
                 T { x: 14; anchors.verticalCenter: parent.verticalCenter; font.weight: Font.Bold
-                    text: ({ wifi: "Wi‑Fi", bt: "Bluetooth", sonido: "Sonido", concentracion: "Concentración", telefono: "Teléfono", calendario: "Calendario", mandos: "Mandos" })[cc.view] || "" }
+                    text: ({ wifi: "Wi‑Fi", bt: "Bluetooth", sonido: "Sonido", concentracion: "Concentración", telefono: "Teléfono", calendario: "Calendario", mandos: "Mandos", compartir: "Compartiendo pantalla" })[cc.view] || "" }
                 Switch2 {
                     visible: cc.view === "wifi" || cc.view === "bt"
                     anchors.right: parent.right; anchors.rightMargin: 14; anchors.verticalCenter: parent.verticalCenter
@@ -827,13 +840,61 @@ Window {
                 title: "Probar vibración"
                 onClicked: cc.mandosAct(["vibrar"])
             }
+            // Pantalla compartida: cada app, qué comparte, si va con audio, desde cuándo y cómo cortarla
+            Repeater {
+                model: cc.view === "compartir" ? cc.compartir : []
+                Item {
+                    required property var modelData
+                    width: detail.width; height: 104
+                    Module {
+                        x: 10; y: 2; width: parent.width - 20; height: parent.height - 6
+                        Kirigami.Icon { x: 10; y: 10; width: 32; height: 32; source: modelData.icon; fallback: "application-x-executable" }
+                        Column {
+                            x: 52; y: 9; width: parent.width - 52 - 10
+                            Item {
+                                width: parent.width; height: 17
+                                T { width: parent.width - 50; text: modelData.app; font.weight: Font.DemiBold }
+                                T { anchors.right: parent.right; text: cc.duracion(modelData.since); color: cc.fg2; font.pixelSize: 11; font.features: { "tnum": 1 } }
+                            }
+                            T { width: parent.width; text: cc.queComparte(modelData); font.pixelSize: 12 }
+                            T { width: parent.width; text: modelData.audio ? "Con el audio del equipo" : "Sin audio"; color: cc.fg2; font.pixelSize: 11 }
+                        }
+                        Rectangle {
+                            x: 10; width: parent.width - 20; height: 24; y: parent.height - height - 8
+                            radius: 6
+                            color: stopMa.containsMouse ? Qt.rgba(1, 0.27, 0.23, 0.26) : Qt.rgba(1, 0.27, 0.23, 0.16)
+                            T { anchors.centerIn: parent; text: "Dejar de compartir"; color: cc.dark ? "#FF6961" : "#D70015"; font.pixelSize: 12; font.weight: Font.DemiBold }
+                            MouseArea { id: stopMa; anchors.fill: parent; hoverEnabled: true; onClicked: Sys.runAsync("cc-compartir-parar", cc.bin + "vitrum-compartir", ["parar", modelData.id]) }
+                        }
+                    }
+                }
+            }
+            Item {
+                visible: cc.view === "compartir"
+                width: parent.width; height: visible ? 40 : 0
+                Column {
+                    x: 14; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 14 - 66
+                    T { width: parent.width; text: "Silenciar notificaciones"; font.weight: Font.DemiBold; font.pixelSize: 12 }
+                    T { width: parent.width; text: "No salen mientras compartes"; color: cc.fg2; font.pixelSize: 11 }
+                }
+                Switch2 {
+                    anchors.right: parent.right; anchors.rightMargin: 14; anchors.verticalCenter: parent.verticalCenter
+                    on: cc.silenciarAlCompartir
+                    onToggled: {
+                        const v = !cc.silenciarAlCompartir
+                        Sys.writeConf("plasmanotifyrc", ["DoNotDisturb"], "WhenScreenSharing", v ? "true" : "false")
+                        Sys.writeConf("plasmanotifyrc", ["DoNotDisturb"], "WhenScreensMirrored", v ? "true" : "false")
+                        cc.silenciarAlCompartir = v
+                    }
+                }
+            }
             Sep {}
             ListRow {
                 plain: true
-                title: ({ wifi: "Ajustes de Wi‑Fi…", bt: "Ajustes de Bluetooth…", sonido: "Ajustes de Sonido…", concentracion: "Ajustes de Concentración…", telefono: "Ajustes de Teléfono…", calendario: "Ajustes de Fecha y hora…", mandos: "Cambiar agarre/orden…" })[cc.view] || ""
+                title: ({ wifi: "Ajustes de Wi‑Fi…", bt: "Ajustes de Bluetooth…", sonido: "Ajustes de Sonido…", concentracion: "Ajustes de Concentración…", telefono: "Ajustes de Teléfono…", calendario: "Ajustes de Fecha y hora…", mandos: "Cambiar agarre/orden…", compartir: "Ajustes de Privacidad…" })[cc.view] || ""
                 onClicked: {
                     if (cc.view === "mandos") { cc.agarreRequested(); cc.close2(); return }
-                    cc.ajustes(({ wifi: "wifi", bt: "bluetooth", sonido: "sonido", concentracion: "concentracion", telefono: "telefono", calendario: "fecha" })[cc.view])
+                    cc.ajustes(({ wifi: "wifi", bt: "bluetooth", sonido: "sonido", concentracion: "concentracion", telefono: "telefono", calendario: "fecha", compartir: "privacidad" })[cc.view])
                 }
             }
         }

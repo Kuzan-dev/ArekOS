@@ -236,4 +236,28 @@ Page {
             }
         }
     }
+
+    // Privacidad: pantalla compartida (la píldora de la barra siempre sale; esto es lo opcional)
+    SectionHeader { visible: p.pageId === "privacidad"; text: "Pantalla compartida" }
+    Card {
+        visible: p.pageId === "privacidad"
+        RowItem {
+            title: "Avisar al empezar"
+            subtitle: "Un aviso de unos segundos con la app y lo que comparte"
+            MacSwitch { checked: Sys.readConf("vitrumrc", ["Compartir"], "Avisar", "true") === "true"; onToggled: (v) => Sys.writeConf("vitrumrc", ["Compartir"], "Avisar", v ? "true" : "false") }
+        }
+        RowItem {
+            title: "Silenciar notificaciones"
+            subtitle: "Mientras compartes; se guardan para después"
+            MacSwitch {
+                checked: Sys.readConf("plasmanotifyrc", ["DoNotDisturb"], "WhenScreenSharing", "true") === "true"
+                onToggled: (v) => { Sys.writeConf("plasmanotifyrc", ["DoNotDisturb"], "WhenScreenSharing", v ? "true" : "false"); Sys.writeConf("plasmanotifyrc", ["DoNotDisturb"], "WhenScreensMirrored", v ? "true" : "false") }
+            }
+        }
+        RowItem {
+            title: "Borde en lo compartido"
+            subtitle: "Marco del color de acento en la ventana, o esquinas en la pantalla"
+            MacSwitch { checked: Sys.readConf("vitrumrc", ["Compartir"], "Borde", "false") === "true"; onToggled: (v) => Sys.writeConf("vitrumrc", ["Compartir"], "Borde", v ? "true" : "false") }
+        }
+    }
 }

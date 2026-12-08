@@ -37,8 +37,11 @@ PlasmoidItem {
         sh.run("dbus-send --session --type=method_call --dest=org.kde.LogoutPrompt /LogoutPrompt org.kde.LogoutPrompt." + method)
     }
 
-    // activar el widget (atajo de teclado) abre el menú
-    onExpandedChanged: if (expanded) { expanded = false; menuOpener.restart() }
+    // activar el widget (atajo de teclado) abre el menú. Al iniciar sesión Plasma puede marcarlo como expandido
+    // mientras coloca la barra: eso no es el usuario, así que los primeros segundos solo se desmarca.
+    property bool ready: false
+    Timer { interval: 6000; running: true; onTriggered: root.ready = true }
+    onExpandedChanged: () => { if (root.expanded) { root.expanded = false; if (root.ready) menuOpener.restart() } }
     Timer { id: menuOpener; interval: 1; onTriggered: root.openMenu() }
     signal openMenu()
 

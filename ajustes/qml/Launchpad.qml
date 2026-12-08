@@ -115,12 +115,23 @@ Window {
         }
     }
 
+    // La lista solo se rehace si cambió algo (apps instaladas, iconos, carpetas o apps del dock): así los iconos
+    // ya creados se reutilizan y abrir no tiene que volver a crearlos todos (eso daba tirones al abrir).
+    property string firma: ""
+    function rebuild() {
+        const raw = Sys.apps()
+        const folders = Sys.readConf("vitrumrc", ["Launchpad"], "Carpetas", "false") === "true"
+        const f = (folders ? "1" : "0") + Sys.readConf("vitrumrc", ["Dock"], "Launchers", "") + JSON.stringify(raw)
+        if (f === firma) return
+        firma = f
+        allApps = raw.map(a => Object.assign({}, a, { cat: categoria(a) }))
+        useFolders = folders
+        grouped = useFolders ? group(allApps) : ordenar(allApps)
+    }
+    Component.onCompleted: Qt.callLater(rebuild)   // ya listo para la primera vez
     function toggle() { shown ? close2() : open2() }
     function open2() {
-        const raw = Sys.apps()
-        allApps = raw.map(a => Object.assign({}, a, { cat: categoria(a) }))
-        useFolders = Sys.readConf("vitrumrc", ["Launchpad"], "Carpetas", "false") === "true"
-        grouped = useFolders ? group(allApps) : ordenar(allApps)
+        rebuild()
         search.text = ""; filtro = ""; page = 0; sel = -1; folder = null
         showFullScreen(); shown = true
         Qt.callLater(() => { updateBlur(); search.forceActiveFocus() })

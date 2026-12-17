@@ -110,7 +110,7 @@ if [ "$COMPILAR" = true ] || [ ! -f "$BINS_DIR/vitrum-ajustes" ]; then
         R=\"\"; dnf -q --disablerepo=updates repoquery --available qt6-qtbase-\$QTVR 2>/dev/null | grep -q . && R=--disablerepo=updates
         dnf -y -q \$R install --setopt=install_weak_deps=False \
             cmake gcc-c++ extra-cmake-modules kwin-devel qt6-qtbase-devel qt6-qtbase-private-devel \
-            qt6-qtdeclarative-devel kf6-kwindowsystem-devel kf6-kconfig-devel kf6-kconfigwidgets-devel \
+            qt6-qtdeclarative-devel qt6-qtwayland-devel kf6-kwindowsystem-devel kf6-kconfig-devel kf6-kconfigwidgets-devel \
             kf6-kservice-devel kf6-kcmutils-devel kf6-kcoreaddons-devel kf6-kcolorscheme-devel \
             kf6-kguiaddons-devel kf6-ki18n-devel kf6-kiconthemes-devel kf6-frameworkintegration-devel \
             kf6-kirigami-devel kdecoration-devel libepoxy-devel wayland-devel libxcb-devel \

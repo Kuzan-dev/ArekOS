@@ -1,12 +1,15 @@
-#include "vitrumcolor.glsl"
+#version 140
 
+#include "vitrumcolor.glsl"
 uniform sampler2D texUnit;
 uniform float offset;
 // 1 en la primera pasada: convierte de la codificación de la salida al espacio de trabajo
 uniform float toWork;
 uniform vec2 halfpixel;
 
-varying vec2 uv;
+in vec2 uv;
+
+out vec4 fragColor;
 
 vec4 fetch(vec2 p)
 {
@@ -22,5 +25,5 @@ void main(void)
     sum += fetch(uv + vec2(halfpixel.x, -halfpixel.y) * offset);
     sum += fetch(uv - vec2(halfpixel.x, -halfpixel.y) * offset);
 
-    gl_FragColor = sum / 8.0;
+    fragColor = sum / 8.0;
 }

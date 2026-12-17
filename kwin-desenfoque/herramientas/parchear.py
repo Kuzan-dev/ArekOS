@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Convierte src/plugins/blur de KWin en el "Desenfoque de Vitrum" (efecto externo).
+"""Convierte src/plugins/blur de KWin (6.8) en el "Desenfoque de Vitrum" (efecto externo).
 Uso: parchear.py <carpeta blur de KWin> <destino>
 Cada cambio comprueba que el código original sigue como se espera: si una versión nueva de KWin lo cambia,
 el script falla (y se sigue usando el desenfoque de KDE) en vez de generar un efecto roto."""
@@ -15,6 +15,8 @@ shutil.copy(os.path.join(src, "blur.qrc"), os.path.join(dst, "vitrumblur.qrc"))
 here = os.path.dirname(os.path.abspath(__file__))
 for f in ("CMakeLists.txt", "metadata.json"):
     shutil.copy(os.path.join(here, "..", f), dst)
+for f in ("vitrumcontrast.h", "vitrumcontrast.cpp", "contrast.xml"):
+    shutil.copy(os.path.join(here, f), dst)
 
 def edit(name, fn):
     p = os.path.join(dst, name)
@@ -57,13 +59,15 @@ static QMatrix4x4 colorTransformMatrix('''
 
 def blur_cpp(s):
     s = s.replace(":/effects/blur/shaders/", ":/effects/vitrumblur/shaders/")
+    # KWin 6.8: el color de la pasada final vuelve a ser el de cada ventana (ver blur_cpp_color)
+    s = s.replace("colorMatrixLocation, m_colorMatrix);", "colorMatrixLocation, colorMatrix);")
     s = must(s, "Q_INIT_RESOURCE(blur);", "Q_INIT_RESOURCE(vitrumblur);")
     s = must(s, "static QMatrix4x4 colorTransformMatrix(", RADIUS_FN)
     s = must(s, "    if (const BorderRadius cornerRadius = w->window()->borderRadius(); !cornerRadius.isNull()) {",
              "    const qreal vitrumRadius = vitrumCornerRadius(w);\n"
              "    if (const BorderRadius cornerRadius = vitrumRadius > 0 ? BorderRadius(vitrumRadius) : w->window()->borderRadius(); !cornerRadius.isNull()) {")
-    s = must(s, "        const QRectF transformedRect = QRectF{",
-             "        const QRectF transformedRect = vitrumRadius > 0 ? QRectF(backgroundRect) : QRectF{")
+    s = must(s, "        const RectF transformedRect = RectF{",
+             "        const RectF transformedRect = vitrumRadius > 0 ? RectF(backgroundRect) : RectF{")
     s = must(s, "        const BorderRadius nativeCornerRadius = cornerRadius.scaled(viewport.scale()).rounded();\n",
              "        BorderRadius nativeCornerRadius = cornerRadius.scaled(viewport.scale()).rounded();\n"
              "        if (vitrumRadius > 0) {\n"
@@ -90,7 +94,7 @@ float vitrumSdfBox(vec2 position, vec2 center, vec2 extents, vec4 radius)
 
 void main(void)'''
 
-for sh in ("shaders/onscreen_rounded.frag", "shaders/onscreen_rounded_core.frag"):
+for sh in ("shaders/onscreen_rounded.frag",):
     edit(sh, lambda s: must(must(s, "void main(void)", SQUIRCLE_SDF),
                             "sdfRoundedBox(vertex, box.xy, box.zw, cornerRadius)",
                             "vitrumSdfBox(vertex, box.xy, box.zw, cornerRadius)"))
@@ -101,7 +105,9 @@ edit("vitrumblur.qrc", lambda s: must(s, "</qresource>\n</RCC>",
      '</qresource>\n<qresource prefix="/opengl/">\n  <file alias="vitrumcolor.glsl">shaders/vitrumcolor.glsl</file>\n</qresource>\n</RCC>'))
 
 def blur_h(s):
-    s = must(s, "    std::optional<QMatrix4x4> colorMatrix;\n};",
+    s = must(s, "    std::unique_ptr<BackgroundEffectItem> blurItem;\n};",
+             "    std::unique_ptr<BackgroundEffectItem> blurItem;\n\n"
+             "    /**\n     * Vitrum: saturación y contraste de la superficie (protocolo de contraste, ver vitrumcontrast.h).\n     */\n"
              "    std::optional<QMatrix4x4> colorMatrix;\n\n"
              "    /**\n     * Vitrum: intensidad del efecto de contraste (en vitrum-shell lleva el tinte del material, ver vitrumTint).\n     */\n"
              "    qreal intensity = 1.0;\n};")
@@ -127,10 +133,26 @@ def blur_cpp_color(s):
                                f'        {p}.shader->setUniform({p}.fromSrgbLocation, toSrgb.inverted());\n'
                                f'        {p}.shader->setUniform({p}.tintLocation, tint);\n'
                                f'        {p}.shader->setUniform({p}.edgeLightLocation, edgeLight);\n')
-    s = must(s, "    std::optional<qreal> contrast;\n",
-             "    std::optional<qreal> contrast;\n    qreal intensity = 1.0;\n")
-    s = must(s, "            contrast = surface->contrast()->contrast();\n",
-             "            contrast = surface->contrast()->contrast();\n            intensity = surface->contrast()->intensity();\n")
+    s = must(s, '#include "wayland/surface.h"\n', '#include "wayland/surface.h"\n#include "vitrumcontrast.h"\n')
+    s = must(s, "    std::optional<RegionF> frame;\n",
+             "    std::optional<RegionF> frame;\n    std::optional<qreal> saturation;\n    std::optional<qreal> contrast;\n    qreal intensity = 1.0;\n")
+    s = must(s, "            content = surface->blurRegion();\n        }\n",
+             "            content = surface->blurRegion();\n        }\n"
+             "        if (const VitrumContrastParams *p = VitrumContrastManager::instance(effects->waylandDisplay())->params(surface)) {\n"
+             "            saturation = p->saturation;\n            contrast = p->contrast;\n            intensity = p->intensity;\n        }\n")
+    s = must(s, "        data.frame = frame;\n",
+             "        data.frame = frame;\n"
+             "        if (saturation || contrast) {\n"
+             "            data.colorMatrix = colorTransformMatrix(saturation.value_or(1.0), contrast.value_or(1.0));\n"
+             "        } else {\n            data.colorMatrix.reset();\n        }\n")
+    s = must(s, "    waylandServer()->backgroundEffectManager()->addBlurCapability();\n",
+             "    waylandServer()->backgroundEffectManager()->addBlurCapability();\n"
+             "    connect(VitrumContrastManager::instance(effects->waylandDisplay()), &VitrumContrastManager::changed, this, [this](SurfaceInterface *surface) {\n"
+             "        const auto windows = effects->stackingOrder();\n"
+             "        for (EffectWindow *w : windows) {\n"
+             "            if (w->surface() == surface) {\n                updateBlurRegion(w);\n            }\n        }\n    });\n")
+    s = must(s, "    const float modulation = opacity * opacity;\n",
+             "    const QMatrix4x4 &colorMatrix = blurInfo.colorMatrix ? *blurInfo.colorMatrix : m_colorMatrix;\n    const float modulation = opacity * opacity;\n")
     s = must(s, "static QMatrix4x4 colorTransformMatrix(", TINT_FN + "static QMatrix4x4 colorTransformMatrix(")
     s = must(s, "        data.frame = frame;\n", "        data.frame = frame;\n        data.intensity = intensity;\n")
     s = must(s, "    const float modulation = opacity * opacity;\n",
@@ -177,7 +199,7 @@ def include_color(s):
         i += 1
     lines.insert(i, '\n#include "vitrumcolor.glsl"' if i else '#include "vitrumcolor.glsl"\n')
     return "\n".join(lines)
-for sh in ("shaders/onscreen.frag", "shaders/onscreen_core.frag"):
+for sh in ("shaders/onscreen.frag",):
     edit(sh, lambda s: must(include_color(s), "(sum / 12.0) * colorMatrix", "vitrumMaterial(sum / 12.0, colorMatrix, 0.0)"))
 EDGE = """    float f = vitrumSdfBox(vertex, box.xy, box.zw, cornerRadius);
     float df = fwidth(f);
@@ -186,7 +208,7 @@ EDGE = """    float f = vitrumSdfBox(vertex, box.xy, box.zw, cornerRadius);
     float inner = 1.0 - clamp(0.5 + (f + 1.0) / df, 0.0, 1.0);
     float band = cover > 0.0 ? (cover - inner) / cover : 0.0;
     {out} = vitrumMaterial(sum / 12.0, colorMatrix, edgeLight * band) * opacity * cover;"""
-for sh, out in (("shaders/onscreen_rounded.frag", "vec4 fragColor"), ("shaders/onscreen_rounded_core.frag", "fragColor")):
+for sh, out in (("shaders/onscreen_rounded.frag", "fragColor"),):
     old = f"""    {out} = (sum / 12.0) * colorMatrix * opacity;
 
     float f = vitrumSdfBox(vertex, box.xy, box.zw, cornerRadius);
@@ -203,7 +225,6 @@ def downsample(s, tex):
     s = s[:s.index("void main(void)")] + body.replace(f"{tex}(texUnit, ", "fetch(")
     return s
 edit("shaders/downsample.frag", lambda s: downsample(s, "texture2D"))
-edit("shaders/downsample_core.frag", lambda s: downsample(s, "texture"))
 
 def blur_cpp_downsample(s):
     p = "m_downsamplePass"

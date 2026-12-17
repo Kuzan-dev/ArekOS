@@ -9,8 +9,8 @@
 #   --aplicar   pone los escritorios en el fondo de waywallen (si ya lo usaban, se mantiene sin pedirlo)
 #   --arrancar  (arranque automático) sincroniza la pantalla de bloqueo y arranca el demonio sin ventana
 set -u
-VER_DISPLAY=0.4.3
-VER_OWE=0.3.1
+VER_DISPLAY=0.4.9
+VER_OWE=0.4.2
 APP=org.waywallen.waywallen
 OWE=org.waywallen.open-wallpaper-engine
 aplicar=false
@@ -73,14 +73,14 @@ descargar() {   # url destino
 }
 
 # 2) integración con Plasma
-kde="waywallen-kde-$VER_DISPLAY-$arch-embed.zip"
+kde="waywallen-kde-$VER_DISPLAY-$arch.zip"
 if descargar "https://github.com/waywallen/waywallen-display/releases/download/v$VER_DISPLAY/$kde" "$kde"; then
     kpackagetool6 --type Plasma/Wallpaper -u "$cache/$kde" >/dev/null 2>&1 \
         || kpackagetool6 --type Plasma/Wallpaper -i "$cache/$kde" >/dev/null 2>&1
 fi
 
 # 3) complemento de Wallpaper Engine (lo mismo que hace «Instalar complemento» en la app)
-owe="$OWE-$VER_OWE-linux-$arch.zip"
+owe="open-wallpaper-engine-$VER_OWE-linux-$arch.zip"   # desde 0.4 el zip ya no lleva «org.waywallen.»
 dest=$HOME/.var/app/$APP/data/waywallen/plugins/$OWE
 if descargar "https://github.com/waywallen/open-wallpaper-engine/releases/download/v$VER_OWE/$owe" "$owe"; then
     if [ "$(sed -n 's/^version = "\(.*\)"/\1/p' "$dest/plugin.toml" 2>/dev/null)" != "$VER_OWE" ]; then

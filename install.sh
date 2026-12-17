@@ -129,12 +129,14 @@ if [ "$COMPILAR" = true ] || [ ! -f "$BINS_DIR/vitrum-ajustes" ]; then
         cmake --build /tmp/b-dk -j\$(nproc) >/dev/null
         find /tmp/b-dk -name 'darkly6.so' -exec cp {} /out/ \;
         find /tmp/b-dk -name 'darklystyleconfig.so' -exec cp {} /out/ \;
-        # 4) vitrumblur.so
-        cmake -S /src/kwin-desenfoque -B /tmp/b-kd -DCMAKE_BUILD_TYPE=Release >/dev/null
-        cmake --build /tmp/b-kd -j\$(nproc) >/dev/null
-        find /tmp/b-kd -name 'vitrumblur.so' -exec cp {} /out/ \;
-        rpm -q --qf '%{VERSION}-%{RELEASE}' kwin-devel > /out/kwin-version
         echo \"kdecoration \$(rpm -q --qf '%{VERSION}' kdecoration-devel | cut -d. -f1,2) qt \$(rpm -q --qf '%{VERSION}' qt6-qtbase-devel | cut -d. -f1,2)\" > /out/plugins-compilados
+        # 4) vitrumblur.so (si no compila con este KWin, el resto se instala igual y se sigue con el desenfoque de KDE)
+        if cmake -S /src/kwin-desenfoque -B /tmp/b-kd -DCMAKE_BUILD_TYPE=Release >/dev/null && cmake --build /tmp/b-kd -j\$(nproc) >/dev/null 2>&1; then
+            find /tmp/b-kd -name 'vitrumblur.so' -exec cp {} /out/ \;
+            rpm -q --qf '%{VERSION}-%{RELEASE}' kwin-devel > /out/kwin-version
+        else
+            echo '    vitrumblur no compila con este KWin: se usa el desenfoque de KDE'
+        fi
     " 2>&1 | grep -v level=warn || true
     BINS_DIR="$W/out"
 fi

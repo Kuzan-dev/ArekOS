@@ -99,12 +99,16 @@ if [ "$COMPILAR" = true ] || [ ! -f "$BINS_DIR/vitrum-ajustes" ]; then
     zstd -dc "$REPO_DIR/darkly/darkly-src.tar.zst" | tar -C "$HOME/.cache/vitrum-src" -xf -
     python3 "$REPO_DIR/darkly/parchear-menus.py" "$HOME/.cache/vitrum-src/darkly/kstyle/darklystyle.cpp" >/dev/null
 
-    podman run --rm \
+    # Mismas versiones que el sistema: si su Qt aún está en el repo base (sin actualizar) se excluye «updates»;
+    # si el sistema está actualizado se usa «updates» (con --disablerepo compilaría contra versiones viejas).
+    QTVR="$(rpm -q --qf '%{VERSION}-%{RELEASE}' qt6-qtbase)"
+    podman run --rm -e QTVR="$QTVR" \
         -v "$HOME/.cache/vitrum-src:/src:Z,ro" \
         -v "$W/out:/out:Z" \
         "registry.fedoraproject.org/fedora:$FEDORA_VER" bash -c "
         set -e
-        dnf -y -q --disablerepo=updates install --setopt=install_weak_deps=False \
+        R=\"\"; dnf -q --disablerepo=updates repoquery --available qt6-qtbase-\$QTVR 2>/dev/null | grep -q . && R=--disablerepo=updates
+        dnf -y -q \$R install --setopt=install_weak_deps=False \
             cmake gcc-c++ extra-cmake-modules kwin-devel qt6-qtbase-devel qt6-qtbase-private-devel \
             qt6-qtdeclarative-devel kf6-kwindowsystem-devel kf6-kconfig-devel kf6-kconfigwidgets-devel \
             kf6-kservice-devel kf6-kcmutils-devel kf6-kcoreaddons-devel kf6-kcolorscheme-devel \
@@ -130,6 +134,7 @@ if [ "$COMPILAR" = true ] || [ ! -f "$BINS_DIR/vitrum-ajustes" ]; then
         cmake --build /tmp/b-kd -j\$(nproc) >/dev/null
         find /tmp/b-kd -name 'vitrumblur.so' -exec cp {} /out/ \;
         rpm -q --qf '%{VERSION}-%{RELEASE}' kwin-devel > /out/kwin-version
+        echo \"kdecoration \$(rpm -q --qf '%{VERSION}' kdecoration-devel | cut -d. -f1,2) qt \$(rpm -q --qf '%{VERSION}' qt6-qtbase-devel | cut -d. -f1,2)\" > /out/plugins-compilados
     " 2>&1 | grep -v level=warn || true
     BINS_DIR="$W/out"
 fi

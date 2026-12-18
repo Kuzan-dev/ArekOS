@@ -66,8 +66,8 @@ PlasmoidItem {
         return Qt.locale().toString(d, "d MMM")
     }
 
-    P5Support.DataSource { id: sh; engine: "executable"; onNewData: (s) => disconnectSource(s) }
-    function run(cmd) { sh.connectSource(cmd + " #" + Date.now()) }
+    P5Support.DataSource { id: sh; property int n: 0; engine: "executable"; onNewData: (s) => disconnectSource(s) }
+    function run(cmd) { sh.connectSource(cmd + " #" + (sh.n = (sh.n + 1) % 16)) }
     // las apps se abren en su propio grupo de procesos (scope de systemd): si cuelgan de plasmashell, Plasma las
     // cierra al reiniciarse (y con ellas lo que estuvieran haciendo, como aplicar una opción de la barra)
     function abrir(cmd) { run("setsid -f systemd-run --user --scope --collect --quiet " + cmd) }

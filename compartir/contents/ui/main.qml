@@ -27,9 +27,9 @@ PlasmoidItem {
         connectedSources: ["\"$HOME/.local/bin/vitrum-compartir\" estado"]
         onNewData: (src, data) => { try { root.shares = JSON.parse(data.stdout).shares || [] } catch (e) {} }
     }
-    P5Support.DataSource { id: sh; engine: "executable"; onNewData: (s) => disconnectSource(s) }
+    P5Support.DataSource { id: sh; property int n: 0; engine: "executable"; onNewData: (s) => disconnectSource(s) }
     function toggle() {
-        sh.connectSource("dbus-send --session --print-reply --type=method_call --dest=org.vitrum.Shell /Shell org.vitrum.Shell.ControlCenterView string:compartir #" + Date.now())
+        sh.connectSource("dbus-send --session --print-reply --type=method_call --dest=org.vitrum.Shell /Shell org.vitrum.Shell.ControlCenterView string:compartir #" + (sh.n = (sh.n + 1) % 16))
     }
     Connections { target: Plasmoid; function onActivated() { root.toggle() } }
 

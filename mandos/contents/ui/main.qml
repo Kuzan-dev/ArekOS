@@ -28,10 +28,10 @@ PlasmoidItem {
         connectedSources: ["\"$HOME/.local/bin/vitrum-mandos\" estado"]
         onNewData: (src, data) => { try { root.st = JSON.parse(data.stdout) } catch (e) {} }
     }
-    P5Support.DataSource { id: sh; engine: "executable"; onNewData: (s) => disconnectSource(s) }
+    P5Support.DataSource { id: sh; property int n: 0; engine: "executable"; onNewData: (s) => disconnectSource(s) }
     function toggle() {
         pressedLook.restart()
-        sh.connectSource("dbus-send --session --print-reply --type=method_call --dest=org.vitrum.Shell /Shell org.vitrum.Shell.ControlCenterView string:mandos #" + Date.now())
+        sh.connectSource("dbus-send --session --print-reply --type=method_call --dest=org.vitrum.Shell /Shell org.vitrum.Shell.ControlCenterView string:mandos #" + (sh.n = (sh.n + 1) % 16))
     }
     Connections { target: Plasmoid; function onActivated() { root.toggle() } }
     Timer { id: pressedLook; interval: 180 }

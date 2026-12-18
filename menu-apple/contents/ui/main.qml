@@ -20,14 +20,14 @@ PlasmoidItem {
     }
 
     P5Support.DataSource {
-        id: sh
+        id: sh; property int n: 0
         engine: "executable"
         property string fullName: ""
         onNewData: (source, data) => {
             if (source.indexOf("getent") >= 0) fullName = ((data.stdout || "").split(":")[4] || "").split(",")[0]
             disconnectSource(source)
         }
-        function run(cmd) { connectSource("bash -c '" + cmd.replace(/'/g, "'\\''") + "' #" + Date.now()) }
+        function run(cmd) { connectSource("bash -c '" + cmd.replace(/'/g, "'\\''") + "' #" + (sh.n = (sh.n + 1) % 16)) }
         Component.onCompleted: connectSource("bash -c 'getent passwd $USER' #nombre")
     }
     // cambio rápido de usuario (bloquea esta sesión y abre la pantalla de inicio de sesión)

@@ -49,7 +49,7 @@ PlasmoidItem {
         onTriggered: root.run("dbus-send --session --print-reply=literal --dest=org.vitrum.Shell /Shell org.vitrum.Shell.Abierto")
     }
     P5Support.DataSource {
-        id: sh
+        id: sh; property int n: 0
         engine: "executable"
         onNewData: (source, data) => {
             // la respuesta puede llegar antes de que vitrum-shell procese el clic: se ignora el primer instante
@@ -60,7 +60,7 @@ PlasmoidItem {
             disconnectSource(source)
         }
     }
-    function run(cmd) { sh.connectSource(cmd + " #" + Date.now()) }
+    function run(cmd) { sh.connectSource(cmd + " #" + (sh.n = (sh.n + 1) % 16)) }
     // las apps se abren en su propio grupo de procesos (scope de systemd): si cuelgan de plasmashell, Plasma las
     // cierra al reiniciarse (y con ellas lo que estuvieran haciendo, como aplicar una opción de la barra)
     function abrir(cmd) { run("setsid -f systemd-run --user --scope --collect --quiet " + cmd) }

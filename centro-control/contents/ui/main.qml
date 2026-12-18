@@ -14,10 +14,10 @@ PlasmoidItem {
     activationTogglesExpanded: false
     Plasmoid.backgroundHints: PlasmaCore.Types.NoBackground
 
-    P5Support.DataSource { id: sh; engine: "executable"; onNewData: (s) => disconnectSource(s) }
+    P5Support.DataSource { id: sh; property int n: 0; engine: "executable"; onNewData: (s) => disconnectSource(s) }
     function toggle() {
         pressedLook.restart()
-        sh.connectSource("dbus-send --session --print-reply --type=method_call --dest=org.vitrum.Shell /Shell org.vitrum.Shell.ToggleControlCenter #" + Date.now())
+        sh.connectSource("dbus-send --session --print-reply --type=method_call --dest=org.vitrum.Shell /Shell org.vitrum.Shell.ToggleControlCenter #" + (sh.n = (sh.n + 1) % 16))
     }
     // Super+A (atajo del widget)
     Connections { target: Plasmoid; function onActivated() { root.toggle() } }

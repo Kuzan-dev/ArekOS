@@ -66,13 +66,17 @@ Item {
         idle.restart()
         password.forceActiveFocus()
     }
-    Component.onCompleted: { authenticator.startAuthenticating(); fadeIn.start() }
+    Component.onCompleted: { authenticator.startAuthenticating(); fadeIn.start(); password.forceActiveFocus() }
 
     // ── Fondo: el del escritorio, nítido como en Sequoia (solo se usa desenfocado dentro de la hora) ──
     ShaderEffectSource {
         id: wallSource
         anchors.fill: parent
-        sourceItem: wallpaper
+        // con varias pantallas el greeter crea una ventana por pantalla, y «wallpaper» puede ser de otra: usar un
+        // item de otra ventana da «sourceItem and ShaderEffectSource must both be children of the same window» y
+        // tumba kscreenlocker_greet al cerrarse tras la contraseña correcta (el bloqueo se reinicia y no deja entrar)
+        readonly property bool propio: !!wallpaper && wallpaper.Window.window === ui.Window.window
+        sourceItem: propio ? wallpaper : null
         hideSource: false
         visible: false
     }
@@ -137,8 +141,8 @@ Item {
             brightness: 0.4; saturation: -0.35
         }
         // OpacityMask usa el alfa suavizado del texto (la máscara de MultiEffect corta por umbral: dientes de sierra)
-        GE.OpacityMask { anchors.fill: parent; source: vibrant; maskSource: clockMask }
-        ShaderEffectSource { anchors.fill: parent; sourceItem: clockLayer; opacity: 0.45 }
+        GE.OpacityMask { anchors.fill: parent; source: vibrant; maskSource: clockMask; visible: wallSource.propio }
+        ShaderEffectSource { anchors.fill: parent; sourceItem: clockLayer; opacity: wallSource.propio ? 0.45 : 0.9 }
 
         // ── Reproduciendo (si hay música), sobre el usuario ──
         Loader {
@@ -200,7 +204,8 @@ Item {
                 anchors.horizontalCenter: parent.horizontalCenter
                 width: 200 * ui.s; height: 28 * ui.s
                 opacity: ui.shown ? 1 : 0
-                visible: opacity > 0
+                // siempre «visible» aunque transparente: un item oculto no puede tener el foco y las teclas pulsadas
+                // antes de mover el ratón se perdían. Así la primera tecla ya se escribe y hace aparecer el campo
                 Behavior on opacity { NumberAnimation { duration: 220 } }
                 transform: Translate { id: shakeX }
                 SequentialAnimation {

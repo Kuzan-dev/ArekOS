@@ -20,7 +20,8 @@ for f in config.xml config.qml; do rm -f "$loc/contents/lockscreen/$f"; cp "$sis
 # fondo: el mismo que el del escritorio, como en macOS (fondos animados de waywallen incluidos)
 img=$(grep -m1 "^Image=" ~/.config/plasma-org.kde.plasma.desktop-appletsrc 2>/dev/null | cut -d= -f2-)
 [ -n "$img" ] && kwriteconfig6 --file kscreenlockerrc --group Greeter --group Wallpaper --group org.kde.image --group General --key Image "$img"
-if grep -q "^wallpaperplugin=org.waywallen.kde$" ~/.config/plasma-org.kde.plasma.desktop-appletsrc 2>/dev/null; then
+# fondo animado solo si se pide: con waywallen-kde 0.4.9 tumba el bloqueo al reconectarse una pantalla
+if [ "${VITRUM_BLOQUEO_ANIMADO:-0}" = 1 ] && grep -q "^wallpaperplugin=org.waywallen.kde$" ~/.config/plasma-org.kde.plasma.desktop-appletsrc 2>/dev/null; then
     kwriteconfig6 --file kscreenlockerrc --group Greeter --key WallpaperPlugin org.waywallen.kde
 elif [ -n "$img" ]; then
     kwriteconfig6 --file kscreenlockerrc --group Greeter --key WallpaperPlugin org.kde.image

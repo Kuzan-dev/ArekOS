@@ -144,8 +144,10 @@ for (const d of desktops()) {
 }" >/dev/null 2>&1
 fi
 
-# pantalla de bloqueo: el mismo fondo animado que el escritorio
-if grep -q "^wallpaperplugin=org.waywallen.kde$" "$HOME/.config/plasma-org.kde.plasma.desktop-appletsrc" 2>/dev/null; then
+# pantalla de bloqueo: imagen fija. Con waywallen-kde 0.4.9 el fondo animado tumba kscreenlocker_greet (segfault
+# en libQt6Quick) cuando una pantalla se reconecta al despertar: el bloqueo se reinicia y no deja entrar.
+# Para volver al fondo animado: VITRUM_BLOQUEO_ANIMADO=1
+if [ "${VITRUM_BLOQUEO_ANIMADO:-0}" = 1 ] && grep -q "^wallpaperplugin=org.waywallen.kde$" "$HOME/.config/plasma-org.kde.plasma.desktop-appletsrc" 2>/dev/null; then
     kwriteconfig6 --file kscreenlockerrc --group Greeter --key WallpaperPlugin org.waywallen.kde
 fi
 

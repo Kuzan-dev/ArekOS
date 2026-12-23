@@ -48,12 +48,37 @@ PlasmoidItem {
         limit: 50
         lastRead: Plasmoid.configuration.lastRead
     }
+    // ── Copias y descargas en curso (Dolphin y demás), aparte del historial ──
+    NotificationManager.Notifications {
+        id: trabajos
+        showNotifications: false
+        showJobs: true
+        showExpired: true
+        showDismissed: true
+        sortMode: NotificationManager.Notifications.SortByDate
+        sortOrder: Qt.DescendingOrder
+        groupMode: NotificationManager.Notifications.GroupDisabled
+    }
+    function tam(b) {
+        const u = ["B", "KB", "MB", "GB", "TB"]
+        let i = 0
+        b = Number(b) || 0
+        while (b >= 1000 && i < 4) { b /= 1000; i++ }
+        return b.toLocaleString(Qt.locale(), "f", i > 2 ? 1 : 0) + " " + u[i]
+    }
+    function falta(s) {
+        if (!isFinite(s) || s <= 0) return ""
+        if (s < 60) return "menos de 1 min"
+        const m = Math.round(s / 60)
+        return m < 60 ? m + " min" : Math.floor(m / 60) + " h " + (m % 60) + " min"
+    }
     function abrir2() { now = new Date(); Plasmoid.configuration.lastRead = now; centro.showFullScreen(); veloIn.restart() }
     function cerrar() { centro.hide() }
     function alternar() { centro.visible ? cerrar() : abrir2() }
     function borrarTodo() {
         historial.clear(NotificationManager.Notifications.ClearExpired)
         for (let i = historial.count - 1; i >= 0; i--) historial.close(historial.index(i, 0))
+        trabajos.clear(NotificationManager.Notifications.ClearExpired)   // solo las terminadas
     }
     function cuando(d) {
         if (!d) return ""
@@ -101,6 +126,18 @@ PlasmoidItem {
                       : historial.unreadNotificationsCount > 0 ? "notification-active-symbolic" : "notification-inactive-symbolic"
                 isMask: true
                 color: Kirigami.Theme.textColor
+            }
+            // avance de las copias bajo la campana
+            Rectangle {
+                visible: trabajos.activeJobsCount > 0
+                anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: 3; rightMargin: 3 }
+                height: 3; radius: 1.5
+                color: Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g, Kirigami.Theme.textColor.b, 0.25)
+                Rectangle {
+                    height: parent.height; radius: parent.radius
+                    width: parent.width * Math.max(0, Math.min(100, trabajos.jobsPercentage)) / 100
+                    color: Kirigami.Theme.highlightColor
+                }
             }
         }
     }
@@ -164,20 +201,24 @@ PlasmoidItem {
                     Layout.fillWidth: true
                     Layout.leftMargin: 10
                     Layout.preferredHeight: 26
-                    visible: historial.count > 0
+                    visible: historial.count > 0 || trabajos.count > 0
                     Sombreado { text: "Notificaciones"; font.weight: Font.Bold; Layout.fillWidth: true }
                     Pildora { texto: "Borrar todo"; onPulsada: root.borrarTodo() }
                 }
 
                 // sin notificaciones: el texto suelto de Tahoe («Sin notificaciones recientes»)
                 Sombreado {
-                    visible: historial.count === 0
+                    visible: historial.count === 0 && trabajos.count === 0
                     Layout.alignment: Qt.AlignHCenter
                     Layout.topMargin: 14
                     text: root.noMolestar ? "No molestar activado" : "Sin notificaciones recientes"
                     font.pixelSize: 15; font.weight: Font.DemiBold
                 }
 
+                Repeater {
+                    model: trabajos
+                    delegate: TarjetaTrabajo {}
+                }
                 Repeater {
                     model: historial
                     delegate: Tarjeta {}
@@ -218,6 +259,76 @@ PlasmoidItem {
         border.width: 1; border.color: root.glassEdge
         T { id: pdTxt; anchors.centerIn: parent; text: pd.texto; font.pixelSize: 12; color: pdMa.containsMouse ? root.fg : root.fg2 }
         MouseArea { id: pdMa; anchors.fill: parent; hoverEnabled: true; onClicked: pd.pulsada() }
+    }
+    // tarjeta de copia: archivo, barra, velocidad y tiempo, con pausar y cancelar
+    component TarjetaTrabajo: Rectangle {
+        id: tt
+        required property var model
+        required property int index
+        readonly property var det: model.jobDetails || null
+        readonly property bool terminado: model.jobState === NotificationManager.Notifications.JobStateStopped
+        readonly property bool pausado: model.jobState === NotificationManager.Notifications.JobStateSuspended
+        readonly property real pct: terminado ? 100 : Math.max(0, Math.min(100, model.percentage || 0))
+        readonly property string archivo: det ? String(det.descriptionValue1 || "").split("/").pop() : ""
+        Layout.fillWidth: true
+        Layout.leftMargin: 6
+        Layout.topMargin: 2
+        implicitHeight: ttCol.implicitHeight + 22
+        radius: 14
+        color: root.glass
+        border.width: 1; border.color: root.glassEdge
+        ColumnLayout {
+            id: ttCol
+            x: 12; y: 11
+            width: tt.width - 24
+            spacing: 5
+            RowLayout {
+                Layout.fillWidth: true
+                T { Layout.fillWidth: true; text: tt.model.summary || "Copiando"; font.weight: Font.DemiBold }
+                T { text: tt.terminado ? "" : Math.round(tt.pct) + " %"; font.weight: Font.DemiBold }
+            }
+            T { Layout.fillWidth: true; visible: text !== ""; text: tt.archivo; elide: Text.ElideMiddle; font.pixelSize: 12; color: root.fg2 }
+            Rectangle {
+                Layout.fillWidth: true
+                visible: !tt.terminado
+                implicitHeight: 6; radius: 3
+                color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.15)
+                Rectangle { height: parent.height; radius: 3; width: parent.width * tt.pct / 100; color: Kirigami.Theme.highlightColor; opacity: tt.pausado ? 0.5 : 1 }
+            }
+            T {
+                Layout.fillWidth: true
+                visible: text !== ""
+                font.pixelSize: 11; color: root.fg2
+                text: {
+                    if (tt.terminado) return tt.model.body || ""
+                    const d = tt.det, p = []
+                    if (!d) return ""
+                    if (d.totalBytes > 0) p.push(root.tam(d.processedBytes) + " de " + root.tam(d.totalBytes))
+                    if (tt.pausado) p.push("en pausa")
+                    else if (d.speed > 0) {
+                        p.push(root.tam(d.speed) + "/s")
+                        const f = root.falta((d.totalBytes - d.processedBytes) / d.speed)
+                        if (f) p.push(f)
+                    }
+                    return p.join(" · ")
+                }
+            }
+            T {
+                visible: !tt.terminado && !!tt.det && tt.det.totalFiles > 1
+                text: visible ? tt.det.processedFiles + " de " + tt.det.totalFiles + " archivos listos" : ""
+                font.pixelSize: 11; color: root.fg2
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                Pildora {
+                    visible: !tt.terminado && !!tt.model.suspendable
+                    texto: tt.pausado ? "Reanudar" : "Pausar"
+                    onPulsada: { const i = trabajos.index(tt.index, 0); tt.pausado ? trabajos.resumeJob(i) : trabajos.suspendJob(i) }
+                }
+                Pildora { visible: !tt.terminado && !!tt.model.killable; texto: "Cancelar"; onPulsada: trabajos.killJob(trabajos.index(tt.index, 0)) }
+                Pildora { visible: tt.terminado; texto: "Cerrar"; onPulsada: trabajos.close(trabajos.index(tt.index, 0)) }
+            }
+        }
     }
     // tarjeta de notificación: icono de la app, nombre y hora, título y texto; la ✕ aparece al pasar el ratón
     component Tarjeta: Rectangle {

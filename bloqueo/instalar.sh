@@ -11,8 +11,12 @@ if [ "${1:-}" = --quitar ]; then rm -rf "$loc"; echo "pantalla de bloqueo de KDE
 rm -rf "$loc"; mkdir -p "$loc/contents/lockscreen"
 ln -s "$sis/metadata.json" "$loc/metadata.json"
 for d in "$sis"/contents/*; do
-    [ "$(basename "$d")" = lockscreen ] || ln -s "$d" "$loc/contents/$(basename "$d")"
+    case "$(basename "$d")" in lockscreen|logout) ;; *) ln -s "$d" "$loc/contents/$(basename "$d")" ;; esac
 done
+# Plasma 6.8: el diálogo de apagar lee el shell (ya no el tema global) y rechaza archivos enlazados fuera
+# del paquete: va copiado, con el diálogo de Vitrum en lugar del de KDE
+cp -rL "$sis/contents/logout" "$loc/contents/logout"
+[ -f "$src/../temas/logout/Logout.qml" ] && cp "$src/../temas/logout/Logout.qml" "$loc/contents/logout/Logout.qml"
 for f in "$sis"/contents/lockscreen/*; do ln -s "$f" "$loc/contents/lockscreen/$(basename "$f")"; done
 for f in LockScreen.qml LockScreenUi.qml; do rm -f "$loc/contents/lockscreen/$f"; cp "$src/$f" "$loc/contents/lockscreen/$f"; done
 # KPackage no lee archivos enlazados fuera del paquete: la configuración va copiada

@@ -125,8 +125,9 @@ if [ "$COMPILAR" = true ]; then
     set -e
     cd ~; unset SUDO_UID SUDO_GID SUDO_USER SUDO_COMMAND; export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp/vitrum-podman}"; mkdir -p -m 700 "$XDG_RUNTIME_DIR"
     cd ~/.cache/vitrum-src; rm -rf aj-out; mkdir -p aj-out
-    podman run --rm -v $PWD/ajustes:/src:Z,ro -v $PWD/aj-out:/out:Z registry.fedoraproject.org/fedora:44 bash -c "
-    dnf -y -q --disablerepo=updates install --setopt=install_weak_deps=False cmake gcc-c++ extra-cmake-modules qt6-qtdeclarative-devel kf6-kwindowsystem-devel kf6-kconfig-devel kf6-kservice-devel kf6-kcmutils-devel kf6-kcoreaddons-devel >/dev/null 2>&1 || { echo DNF_FAIL; exit 1; }
+    podman run --rm -e QTVR="$(rpm -q --qf %{VERSION}-%{RELEASE} qt6-qtbase)" -v $PWD/ajustes:/src:Z,ro -v $PWD/aj-out:/out:Z registry.fedoraproject.org/fedora:44 bash -c "
+    R=\"\"; dnf -q --disablerepo=updates repoquery --available qt6-qtbase-\$QTVR 2>/dev/null | grep -q . && R=--disablerepo=updates
+    dnf -y -q \$R install --setopt=install_weak_deps=False cmake gcc-c++ extra-cmake-modules qt6-qtdeclarative-devel kf6-kwindowsystem-devel kf6-kconfig-devel kf6-kservice-devel kf6-kcmutils-devel kf6-kcoreaddons-devel >/dev/null 2>&1 || { echo DNF_FAIL; exit 1; }
     cmake -S /src -B /tmp/b -DCMAKE_BUILD_TYPE=Release >/tmp/c.log 2>&1 || { tail -15 /tmp/c.log; exit 1; }
     cmake --build /tmp/b -j\$(nproc) >/tmp/m.log 2>&1 || { grep -A3 error /tmp/m.log | head -30; exit 1; }
     cp /tmp/b/vitrum-ajustes /out/ && echo COMPILADO" 2>&1 | grep -v level=warn

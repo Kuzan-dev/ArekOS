@@ -1,4 +1,4 @@
-#extension GL_OES_standard_derivatives : enable
+#version 140
 
 #include "vitrumcolor.glsl"
 
@@ -12,8 +12,10 @@ uniform vec4 box;
 uniform vec4 cornerRadius;
 uniform float opacity;
 
-varying vec2 uv;
-varying vec2 vertex;
+in vec2 uv;
+in vec2 vertex;
+
+out vec4 fragColor;
 
 // Esquina continua de macOS (superelipse p=2,8 con alcance r×1,4737) cuando radius < 0;
 // para ventanas normales (radius >= 0) usa el arco circular de KWin.
@@ -31,14 +33,14 @@ float vitrumSdfBox(vec2 position, vec2 center, vec2 extents, vec4 radius)
 
 void main(void)
 {
-    vec4 sum = texture2D(texUnit, uv + vec2(-halfpixel.x * 2.0, 0.0) * offset);
-    sum += texture2D(texUnit, uv + vec2(-halfpixel.x, halfpixel.y) * offset) * 2.0;
-    sum += texture2D(texUnit, uv + vec2(0.0, halfpixel.y * 2.0) * offset);
-    sum += texture2D(texUnit, uv + vec2(halfpixel.x, halfpixel.y) * offset) * 2.0;
-    sum += texture2D(texUnit, uv + vec2(halfpixel.x * 2.0, 0.0) * offset);
-    sum += texture2D(texUnit, uv + vec2(halfpixel.x, -halfpixel.y) * offset) * 2.0;
-    sum += texture2D(texUnit, uv + vec2(0.0, -halfpixel.y * 2.0) * offset);
-    sum += texture2D(texUnit, uv + vec2(-halfpixel.x, -halfpixel.y) * offset) * 2.0;
+    vec4 sum = texture(texUnit, uv + vec2(-halfpixel.x * 2.0, 0.0) * offset);
+    sum += texture(texUnit, uv + vec2(-halfpixel.x, halfpixel.y) * offset) * 2.0;
+    sum += texture(texUnit, uv + vec2(0.0, halfpixel.y * 2.0) * offset);
+    sum += texture(texUnit, uv + vec2(halfpixel.x, halfpixel.y) * offset) * 2.0;
+    sum += texture(texUnit, uv + vec2(halfpixel.x * 2.0, 0.0) * offset);
+    sum += texture(texUnit, uv + vec2(halfpixel.x, -halfpixel.y) * offset) * 2.0;
+    sum += texture(texUnit, uv + vec2(0.0, -halfpixel.y * 2.0) * offset);
+    sum += texture(texUnit, uv + vec2(-halfpixel.x, -halfpixel.y) * offset) * 2.0;
 
     float f = vitrumSdfBox(vertex, box.xy, box.zw, cornerRadius);
     float df = fwidth(f);
@@ -46,7 +48,5 @@ void main(void)
     // franja [0, 1] px dentro del borde: el filo blanco, con cobertura exacta por píxel
     float inner = 1.0 - clamp(0.5 + (f + 1.0) / df, 0.0, 1.0);
     float band = cover > 0.0 ? (cover - inner) / cover : 0.0;
-    vec4 fragColor = vitrumMaterial(sum / 12.0, colorMatrix, edgeLight * band) * opacity * cover;
-
-    gl_FragColor = fragColor;
+    fragColor = vitrumMaterial(sum / 12.0, colorMatrix, edgeLight * band) * opacity * cover;
 }

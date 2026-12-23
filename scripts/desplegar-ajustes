@@ -114,6 +114,7 @@ cp ~/.cache/vitrum-src/scripts/vitrum-modo \
    ~/.cache/vitrum-src/scripts/crunchyroll \
    ~/.cache/vitrum-src/scripts/crunchyroll-gamepad-bridge.py ~/.local/bin/
 chmod +x ~/.local/bin/vitrum-* ~/.local/bin/crunchyroll*
+[ -f ~/.cache/vitrum-src/binarios/vitrum-telefono-app ] && { cp ~/.cache/vitrum-src/binarios/vitrum-telefono-app ~/.local/bin/vitrum-telefono-app.nuevo && chmod +x ~/.local/bin/vitrum-telefono-app.nuevo && mv -f ~/.local/bin/vitrum-telefono-app.nuevo ~/.local/bin/vitrum-telefono-app; }
 [ -f ~/.cache/vitrum-src/binarios/plugins-compilados ] && cp ~/.cache/vitrum-src/binarios/plugins-compilados ~/.local/share/vitrum/plugins-compilados
 '
 

@@ -99,14 +99,26 @@ detectar_dispositivo() {
     return 1
 }
 
-# Busca un teléfono anunciado por mDNS (_adb-tls-connect._tcp o _adb._tcp)
+# Busca un teléfono anunciado por mDNS filtrando por el dispositivo vinculado (nunca una TV ajena)
 buscar_mdns() {
     local adb="$1"
     [ -n "$adb" ] || return 1
-    local out addr
+    local out paired_ser saved_ip addr=""
     out="$(timeout 1.5 "$adb" mdns services 2>/dev/null || true)"
-    addr="$(awk '/_adb-tls-connect\._tcp/{print $NF; exit}' <<< "$out")"
-    [ -z "$addr" ] && addr="$(awk '/_adb\._tcp/{print $NF; exit}' <<< "$out")"
+    paired_ser="$(read_cfg PairedSerial "")"
+    saved_ip="$(read_cfg WifiIp "")"
+    if [ -n "$paired_ser" ]; then
+        addr="$(awk -v s="$paired_ser" 'index($1, s) && /_adb-tls-connect\._tcp/{print $NF; exit}' <<< "$out")"
+        [ -z "$addr" ] && addr="$(awk -v s="$paired_ser" 'index($1, s) && /_adb\._tcp/{print $NF; exit}' <<< "$out")"
+    fi
+    if [ -z "$addr" ] && [ -n "$saved_ip" ]; then
+        addr="$(awk -v ip="$saved_ip" 'index($NF, ip ":") && /_adb-tls-connect\._tcp/{print $NF; exit}' <<< "$out")"
+        [ -z "$addr" ] && addr="$(awk -v ip="$saved_ip" 'index($NF, ip ":") && /_adb\._tcp/{print $NF; exit}' <<< "$out")"
+    fi
+    if [ -z "$addr" ] && [ -z "$paired_ser" ] && [ -z "$saved_ip" ]; then
+        addr="$(awk '/_adb-tls-connect\._tcp/{print $NF; exit}' <<< "$out")"
+        [ -z "$addr" ] && addr="$(awk '/_adb\._tcp/{print $NF; exit}' <<< "$out")"
+    fi
     [ -n "$addr" ] && echo "$addr" && return 0
     return 1
 }
@@ -133,7 +145,7 @@ obtener_ip_telefono() {
 
 esta_bloqueado() {
     local adb="$1" serial="$2"
-    timeout 1 "$adb" -s "$serial" shell "dumpsys window 2>/dev/null | grep -q 'mDreamingLockscreen=true'" 2>/dev/null
+    timeout 1 "$adb" -s "$serial" shell "dumpsys trust 2>/dev/null | grep -q 'deviceLocked=1' || dumpsys window policy 2>/dev/null | grep -q 'showing=true'" 2>/dev/null
 }
 
 construir_args() {
@@ -161,29 +173,26 @@ lanzar_scrcpy() {
         timeout 1 "$adb" -s "$serial" shell input keyevent KEYCODE_WAKEUP >/dev/null 2>&1 || true
     fi
 
+    # Cliente nativo Qt6 con controles integrados (Atrás, Inicio, Multitarea, Pantalla física)
+    local app="$HOME/.local/bin/vitrum-telefono-app"
+    local jar="$SCRCPY_DIR/scrcpy-server"
+    if [ -x "$app" ] && [ -f "$jar" ]; then
+        local aargs=(--adb "$adb" --server "$jar" --serial "$serial" --title "$title")
+        [ "$(read_cfg Audio true)" = "false" ] && aargs+=(--no-audio)
+        [ "$(read_cfg ApagarPantalla true)" = "false" ] && aargs+=(--no-screen-off)
+        [ "$(read_cfg MantenerDespierto true)" = "false" ] && aargs+=(--no-stay-awake)
+        [ "$bloqueado" = "1" ] && aargs+=(--start-locked)
+        local fps maxs
+        fps="$(read_cfg MaxFps 60)"
+        [ -n "$fps" ] && [ "$fps" != "0" ] && aargs+=(--max-fps "$fps")
+        maxs="$(read_cfg MaxSize 1080)"
+        [ -n "$maxs" ] && [ "$maxs" != "0" ] && aargs+=(--max-size "$maxs")
+        exec "$app" "${aargs[@]}"
+    fi
+
     local args=(-s "$serial")
     construir_args args "$title" "$bloqueado"
     export ADB="$adb"
-
-    if [ "$bloqueado" = "1" ] && [ "$(read_cfg ApagarPantalla true)" = "true" ]; then
-        "$scrcpy" "${args[@]}" &
-        local spid=$!
-        local i=0
-        while [ $i -lt 60 ] && kill -0 "$spid" 2>/dev/null; do
-            sleep 1
-            if ! esta_bloqueado "$adb" "$serial"; then
-                kill "$spid" 2>/dev/null || true
-                wait "$spid" 2>/dev/null || true
-                local args2=(-s "$serial")
-                construir_args args2 "$title" 0
-                exec "$scrcpy" "${args2[@]}"
-            fi
-            i=$((i + 1))
-        done
-        wait "$spid" 2>/dev/null || true
-        exit 0
-    fi
-
     exec "$scrcpy" "${args[@]}"
 }
 
@@ -198,7 +207,7 @@ cmd_estado() {
     local scrcpy adb info="" serial="" mode="none" model="" bat="" chg="0" ip="" running="0" mdns="0"
     scrcpy="$(find_scrcpy)"
     adb="$(find_adb)"
-    pgrep -x scrcpy >/dev/null 2>&1 && running="1"
+    (pgrep -u "$(id -un)" -x vitrum-telefono-app >/dev/null 2>&1 || pgrep -u "$(id -un)" -x scrcpy >/dev/null 2>&1) && running="1"
     echo "installed=$([ -n "$scrcpy" ] && echo 1 || echo 0)"
     echo "running=$running"
     echo "saved_ip=$(read_cfg WifiIp "")"
@@ -259,6 +268,9 @@ cmd_abrir() {
     [ -n "$ip" ] && write_cfg WifiIp "$ip"
     model="$(timeout 1 "$adb" -s "$serial" shell getprop ro.product.model 2>/dev/null | tr -d '\r\n')"
     [ -n "$model" ] && write_cfg PairedModel "$model"
+    local hwser
+    hwser="$(timeout 1 "$adb" -s "$serial" shell getprop ro.serialno 2>/dev/null | tr -d '\r\n')"
+    [ -n "$hwser" ] && write_cfg PairedSerial "$hwser"
     write_cfg Vinculado true
 
     lanzar_scrcpy "$scrcpy" "$adb" "$serial" "Duplicación del teléfono"
@@ -315,7 +327,7 @@ cmd_emparejar() {
 
 cmd_desconectar() {
     local adb
-    pkill -x scrcpy 2>/dev/null || true
+    pkill -u "$(id -un)" -x scrcpy 2>/dev/null || true
     adb="$(find_adb)"
     [ -n "$adb" ] && timeout 2 "$adb" disconnect >/dev/null 2>&1 || true
 }
@@ -324,6 +336,7 @@ cmd_desemparejar() {
     cmd_desconectar
     delete_cfg WifiIp
     delete_cfg PairedModel
+    delete_cfg PairedSerial
     write_cfg Vinculado false
 }
 
@@ -337,6 +350,7 @@ cmd_app() {
     [ -n "$info" ] || { notify "No se encontró el teléfono" "Conecta tu teléfono para abrir la app."; exit 1; }
     serial="${info%%|*}"
     export ADB="$adb"
+    export SDL_VIDEODRIVER=x11
     exec "$scrcpy" -s "$serial" \
         --new-display=1080x2352/420 \
         --start-app="$pkg" \
@@ -346,15 +360,56 @@ cmd_app() {
         --window-title="${pkg}"
 }
 
+cmd_tecla() {
+    local k="${1:-}" adb info serial code=""
+    case "$k" in
+        back|atras)        code="4" ;;
+        home|inicio)       code="3" ;;
+        recents|multitarea) code="187" ;;
+        power|bloquear)    code="26" ;;
+        volup)             code="24" ;;
+        voldown)           code="25" ;;
+        *) echo "Uso: vitrum-telefono tecla [back|home|recents|power|volup|voldown]" >&2; exit 1 ;;
+    esac
+    adb="$(find_adb)"
+    info="$(detectar_dispositivo "$adb" || true)"
+    [ -n "$info" ] || exit 1
+    serial="${info%%|*}"
+    timeout 2 "$adb" -s "$serial" shell input keyevent "$code" >/dev/null 2>&1
+}
+
+cmd_pantalla_off() {
+    local scrcpy adb info serial
+    scrcpy="$(find_scrcpy)"
+    adb="$(find_adb)"
+    [ -n "$scrcpy" ] && [ -n "$adb" ] || exit 1
+    info="$(detectar_dispositivo "$adb" || conectar_wifi_auto "$adb" || true)"
+    [ -n "$info" ] || exit 1
+    serial="${info%%|*}"
+    pkill -u "$(id -un)" -x scrcpy 2>/dev/null || true
+    sleep 0.25
+    local args=(-s "$serial")
+    construir_args args "Duplicación del teléfono" 0
+    # Asegurar -S incluso si ApagarPantalla estaba en false
+    local has_s=0
+    for a in "${args[@]}"; do [ "$a" = "-S" ] && has_s=1; done
+    [ "$has_s" = "0" ] && args+=(-S)
+    export ADB="$adb"
+    export SDL_VIDEODRIVER=x11
+    exec "$scrcpy" "${args[@]}"
+}
+
 case "${1:-abrir}" in
     abrir)         cmd_abrir ;;
     wifi)          cmd_wifi ;;
     emparejar)     shift; cmd_emparejar "$@" ;;
     app)           shift; cmd_app "$@" ;;
+    tecla)         shift; cmd_tecla "$@" ;;
+    pantalla-off)  cmd_pantalla_off ;;
     estado)        cmd_estado ;;
     instalar)      instalar_scrcpy ;;
     desconectar)   cmd_desconectar ;;
     desemparejar)  cmd_desemparejar ;;
-    cerrar)        pkill -x scrcpy 2>/dev/null || true ;;
-    *)             echo "Uso: vitrum-telefono [abrir|wifi|emparejar|app|estado|instalar|desconectar|desemparejar|cerrar]" >&2; exit 1 ;;
+    cerrar)        pkill -u "$(id -un)" -x vitrum-telefono-app 2>/dev/null || true; pkill -u "$(id -un)" -x scrcpy 2>/dev/null || true ;;
+    *)             echo "Uso: vitrum-telefono [abrir|wifi|emparejar|app|tecla|pantalla-off|estado|instalar|desconectar|desemparejar|cerrar]" >&2; exit 1 ;;
 esac

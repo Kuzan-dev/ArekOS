@@ -143,6 +143,7 @@ instalar_bin() {
 }
 
 instalar_bin "$BINS_DIR/vitrum-ajustes" "$HOME/.local/bin/vitrum-ajustes"
+[ -f "$BINS_DIR/vitrum-telefono-app" ] && instalar_bin "$BINS_DIR/vitrum-telefono-app" "$HOME/.local/bin/vitrum-telefono-app"
 instalar_bin "$BINS_DIR/darkly6.so" "$HOME/.local/lib64/qt6/plugins/styles/darkly6.so"
 instalar_bin "$BINS_DIR/darklystyleconfig.so" "$HOME/.local/lib64/qt6/plugins/kstyle_config/darklystyleconfig.so"
 instalar_bin "$BINS_DIR/org.vitrum.decoracion.so" "$HOME/.local/lib64/qt6/plugins/org.kde.kdecoration3/org.vitrum.decoracion.so"

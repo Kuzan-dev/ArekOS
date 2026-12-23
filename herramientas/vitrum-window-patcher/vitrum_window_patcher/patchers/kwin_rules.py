@@ -33,9 +33,15 @@ COMMON_APPS = [
     },
     {
         "id": "discord",
-        "name": "Discord / Vesktop",
+        "name": "Discord",
         "wmclass": "discord",
-        "description": "Decoración Vitrum y controles macOS en la ventana de Discord"
+        "description": "Decoración Vitrum y controles macOS en Discord oficial"
+    },
+    {
+        "id": "vesktop",
+        "name": "Vesktop",
+        "wmclass": "vesktop",
+        "description": "Decoración Vitrum y controles macOS en Vesktop"
     },
     {
         "id": "hydra",
@@ -113,7 +119,7 @@ def add_kwin_decoration_rule(rule_id: str, name: str, wmclass: str) -> Tuple[boo
             "types": "1",
             "wmclass": wmclass,
             "wmclasscomplete": "false",
-            "wmclassmatch": "1"
+            "wmclassmatch": "2"
         }
 
         save_kwinrules(cp)

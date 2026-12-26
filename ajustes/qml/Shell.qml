@@ -82,13 +82,14 @@ QtObject {
                 const o = JSON.parse(out).outputs.filter(x => x.enabled).sort((a, b) => a.priority - b.priority)[0]
                 const s = o ? Qt.application.screens.find(x => x.name === o.name) : null
                 if (s && (!primary || primary.name !== s.name || remapPending)) {
+                    const force = remapPending
+                    remapPending = false      // (antes de nada: si algo falla no se recrea el dock en cada consulta)
                     if (primary) shell.syncBars()
                     primary = s
-                    dock.moveTo(s, remapPending)
-                    syncDocks(remapPending)
-                    remapPending = false
+                    dock.moveTo(s, force)
+                    syncDocks(force)
                 }
-            } catch (e) {}
+            } catch (e) { console.warn("pantallas: error", e) }
         }
     }
     // Docks de las pantallas secundarias: ocultos siempre, salen al llevar el puntero al borde de su pantalla
@@ -110,17 +111,25 @@ QtObject {
         }
         return out
     }
+    // Al desconectarse una pantalla su objeto muere y las referencias quedan a null (o el propio dock, ya destruido,
+    // sigue en la lista): los docks se siguen por el nombre de su pantalla y uno muerto se olvida sin más. Antes un
+    // error aquí dejaba la lista a medias para siempre: sin dock en las secundarias y otro de más en la principal.
+    function dockAlive(d) { try { return !!d && d.secondary === true } catch (e) { return false } }
     function syncDocks(force) {
         // extraDocks se copia al leerlo (property var): se trabaja sobre una copia y se vuelve a asignar
         const docks = Object.assign({}, extraDocks), want = {}
         if (primary) for (const s of Qt.application.screens) if (s.name !== primary.name) want[s.name] = s
         for (const n of Object.keys(docks)) {
-            if (force || !want[n] || docks[n].target.name !== n) { docks[n].visible = false; docks[n].destroy(); delete docks[n] }
+            const d = docks[n], alive = dockAlive(d)
+            if (alive && !force && want[n] && d.targetName === n) continue
+            delete docks[n]
+            if (alive) { d.visible = false; d.destroy() }
         }
+        extraDocks = docks
         for (const n of Object.keys(want)) {
             if (docks[n]) continue
             const d = dockComp.createObject(shell)
-            d.target = want[n]
+            d.targetName = n
             d.visible = true
             d.moveTo(want[n], true)
             docks[n] = d
@@ -303,7 +312,7 @@ QtObject {
     // El esquema de color puede cambiar en cualquier momento (modo claro/oscuro)
     property var themeWatch: Timer { interval: 1500; running: true; repeat: true; onTriggered: {
         Theme.refresh(); dock.reload()
-        for (const n of Object.keys(extraDocks)) extraDocks[n].reload()
+        for (const d of Object.values(extraDocks)) if (dockAlive(d)) d.reload()
         syncDocks(false)        // por si cambió el borde del dock
     } }
     Component.onCompleted: { Theme.refresh(); Sys.watchService("org.kde.spectacle") }

@@ -249,7 +249,7 @@ Window {
     Timer {
         interval: 1000; repeat: true
         running: !dock.visible && !remapTimer.running
-        onTriggered: if (dock.screen && dock.screen.name !== "") { dock.visible = true; dock.updateRegions() }
+        onTriggered: if (dock.screen && dock.screen.name !== "" && (!dock.targetName || dock.screen.name === dock.targetName)) { dock.visible = true; dock.updateRegions() }
     }
     // force: tras desconectar y volver a conectar las pantallas (KVM, monitor apagado) la pantalla vuelve con el
     // mismo nombre, pero el compositor destruyó la superficie del dock: hay que volver a crearla
@@ -262,9 +262,18 @@ Window {
     }
     onPositionChanged: Qt.callLater(remap)
     // pantalla fija de un dock secundario: justo después de crearlo, Qt/Wayland puede devolverlo a la principal
-    property var target: null
-    onScreenChanged: if (target && (!screen || screen.name !== target.name)) retarget.restart()
-    Timer { id: retarget; interval: 150; onTriggered: if (dock.target && (!dock.screen || dock.screen.name !== dock.target.name)) dock.moveTo(dock.target, true) }
+    // (por nombre: el objeto de la pantalla muere al desconectarla)
+    property string targetName: ""
+    onScreenChanged: if (targetName && (!screen || screen.name !== targetName)) retarget.restart()
+    Timer {
+        id: retarget; interval: 150
+        onTriggered: {
+            if (!dock.targetName || (dock.screen && dock.screen.name === dock.targetName)) return
+            const s = Qt.application.screens.find(x => x.name === dock.targetName)
+            if (s) dock.moveTo(s, true)
+            else dock.visible = false      // su pantalla no está: que no salga encima del dock de otra
+        }
+    }
     function save(list) { pinned = list; Sys.writeConf("vitrumrc", ["Dock"], "Launchers", list.join(",")) }
     // "file:///usr/share/applications/x.desktop" → "applications:x.desktop"
     function launcherId(url) {
